@@ -107,16 +107,17 @@ struct ECMIPSheet: View {
         .interactiveDismissDisabled(isBusy)
         .onAppear {
             bleManager.dismissECMIPResult()
-            if !hasLoaded { bleManager.fetchECMIP() }
+            // Reopening the sheet creates a fresh view whose @State fields are
+            // empty. Seed them from the last config read from the device so the
+            // page is never blank, then refresh in case the device changed.
+            if let config = bleManager.lastECMIPConfig {
+                applyConfig(config)
+            }
+            bleManager.fetchECMIP()
         }
         .onChange(of: bleManager.ecmIPState) { state in
             if case .fetched(let config) = state {
-                hostIP = ECMIPCommand.formatIPv4(config.hostIP)
-                devIP = ECMIPCommand.formatIPv4(config.devIP)
-                subnetMask = ECMIPCommand.formatIPv4(config.subnetMask)
-                targetHostIP = ECMIPCommand.formatIPv4(config.targetHostIP)
-                targetDevIP = ECMIPCommand.formatIPv4(config.targetDevIP)
-                hasLoaded = true
+                applyConfig(config)
             }
         }
         .confirmationDialog(
@@ -127,6 +128,15 @@ struct ECMIPSheet: View {
             Button("Reset", role: .destructive) { bleManager.resetECMIP() }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    private func applyConfig(_ config: ECMIPCommand.Config) {
+        hostIP = ECMIPCommand.formatIPv4(config.hostIP)
+        devIP = ECMIPCommand.formatIPv4(config.devIP)
+        subnetMask = ECMIPCommand.formatIPv4(config.subnetMask)
+        targetHostIP = ECMIPCommand.formatIPv4(config.targetHostIP)
+        targetDevIP = ECMIPCommand.formatIPv4(config.targetDevIP)
+        hasLoaded = true
     }
 
     @ViewBuilder
