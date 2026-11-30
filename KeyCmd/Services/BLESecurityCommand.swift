@@ -52,6 +52,19 @@ enum BLESecurityCommand {
         BLENameCommand.frame(cmd: cmd, payload: [0x02])
     }
 
+    /// P1 invite code: 0x22 0x0A <ttl lo, ttl hi>. Firmware clamps to 30...600.
+    static func issueInviteFrame(ttl: UInt16 = 300) -> Data {
+        BLENameCommand.frame(cmd: cmd, payload: [0x0A, UInt8(ttl & 0xFF), UInt8(ttl >> 8)])
+    }
+
+    static func cancelInviteFrame() -> Data {
+        BLENameCommand.frame(cmd: cmd, payload: [0x0B])
+    }
+
+    static func inviteStatusFrame() -> Data {
+        BLENameCommand.frame(cmd: cmd, payload: [0x0C])
+    }
+
     // MARK: - Validation
 
     /// Firmware accepts exactly six ASCII digits and parses them as a uint32,
@@ -84,5 +97,38 @@ enum BLESecurityCommand {
         guard bytes.count == pinLength,
               bytes.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else { return nil }
         return String(decoding: bytes, as: UTF8.self)
+    }
+
+    struct Invite: Equatable {
+        let token: String
+        let ttl: UInt16
+    }
+
+    /// Payload after the status byte of a 0x0A reply: 6 ASCII digits + uint16 TTL.
+    static func parseInvite(_ payload: Data) -> Invite? {
+        let bytes = Array(payload)
+        guard bytes.count == pinLength + 2,
+              bytes.prefix(pinLength).allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else {
+            return nil
+        }
+        return Invite(
+            token: String(decoding: bytes.prefix(pinLength), as: UTF8.self),
+            ttl: UInt16(bytes[pinLength]) | (UInt16(bytes[pinLength + 1]) << 8)
+        )
+    }
+
+    struct InviteStatus: Equatable {
+        let active: Bool
+        let remainingSeconds: UInt16
+    }
+
+    /// Payload after the status byte of a 0x0C reply: active + uint16 LE seconds.
+    static func parseInviteStatus(_ payload: Data) -> InviteStatus? {
+        let bytes = Array(payload)
+        guard bytes.count == 3 else { return nil }
+        return InviteStatus(
+            active: bytes[0] != 0,
+            remainingSeconds: UInt16(bytes[1]) | (UInt16(bytes[2]) << 8)
+        )
     }
 }

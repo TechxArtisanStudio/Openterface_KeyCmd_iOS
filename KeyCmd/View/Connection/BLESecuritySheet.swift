@@ -19,7 +19,7 @@ struct BLESecuritySheet: View {
 
     private var isBusy: Bool {
         switch bleManager.securityState {
-        case .loading, .savingPIN, .erasing: return true
+        case .loading, .savingPIN, .erasing, .issuingInvite: return true
         default: return false
         }
     }
@@ -51,6 +51,7 @@ struct BLESecuritySheet: View {
                         pairingPINSection
 
                         if bleManager.pairingStatus != nil {
+                            inviteSection
                             pinSection
                         }
 
@@ -136,7 +137,8 @@ struct BLESecuritySheet: View {
                 failureText(for: reason)
                     .font(.caption)
                     .foregroundColor(.red)
-            case .idle, .ready, .savingPIN, .pinSaved, .erasing, .erased:
+            case .idle, .ready, .savingPIN, .pinSaved, .erasing, .erased,
+                 .issuingInvite, .inviteIssued, .inviteCancelled:
                 EmptyView()
             }
         }
@@ -157,8 +159,94 @@ struct BLESecuritySheet: View {
             progressRow(text: Text("Saving..."))
         }
 
+        if bleManager.securityState == .issuingInvite {
+            progressRow(text: Text("Issuing invite code..."))
+        }
+
         if bleManager.securityState == .erasing {
             progressRow(text: Text("Resetting pairing..."))
+        }
+    }
+
+    /// P1: single-use pairing passkey issued by the firmware. AirDrop carries
+    /// the text of the code; the receiving iPhone still has to type it into the
+    /// system Bluetooth pairing dialog (iOS does not allow prefilling it).
+    @ViewBuilder
+    private var inviteSection: some View {
+        Divider()
+
+        VStack(alignment: .leading, spacing: 10) {
+            Text("One-time invite code")
+                .font(.system(size: 15, weight: .bold))
+
+            Text("Invite another iPhone without revealing the permanent PIN. The code works once and expires automatically.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+
+            if let token = bleManager.inviteToken {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(token)
+                            .font(.system(size: 30, weight: .semibold, design: .monospaced))
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button {
+                            UIPasteboard.general.string = token
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundColor(themeManager.accentColor)
+                    }
+
+                    if let expiry = bleManager.inviteExpiresAt {
+                        Text("Expires \(expiry.formatted(date: .omitted, time: .standard))")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+
+                    ShareLink(item: String(
+                        format: NSLocalizedString("Openterface invite code: %@ (single use)", comment: "Invite share message"),
+                        token
+                    )) {
+                        Label("Share code", systemImage: "square.and.arrow.up")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundColor(themeManager.accentColor)
+
+                    Button("Cancel invite") { bleManager.cancelInvite() }
+                        .font(.system(size: 13))
+                        .foregroundColor(.red)
+                        .disabled(isBusy)
+                }
+            } else {
+                Button(action: { bleManager.issueInvite() }) {
+                    Text("Issue invite code")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .foregroundColor(themeManager.accentColor)
+                .disabled(isBusy)
+            }
+
+            if bleManager.securityState == .inviteIssued {
+                Label("Invite code issued.", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundColor(.green)
+            }
+            if bleManager.securityState == .inviteCancelled {
+                Label("Invite cancelled.", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            if case .failure(.inviteUnsupported) = bleManager.securityState {
+                Text("This firmware does not support invite codes yet. Update KeyMod firmware to use this feature.")
+                    .font(.caption2)
+                    .foregroundColor(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -430,6 +518,8 @@ struct BLESecuritySheet: View {
             Text("The device returned an invalid response.")
         case .disconnected:
             Text("Disconnected before the device responded.")
+        case .inviteUnsupported:
+            Text("This firmware does not support one-time invite codes.")
         }
     }
 }

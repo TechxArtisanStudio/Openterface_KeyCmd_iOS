@@ -61,6 +61,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         case rejected(UInt8)
         case invalidResponse
         case disconnected
+        case inviteUnsupported
     }
 
     enum SecurityState: Equatable {
@@ -71,6 +72,9 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         case pinSaved
         case erasing
         case erased
+        case issuingInvite
+        case inviteIssued
+        case inviteCancelled
         case unsupportedFirmware
         case failure(SecurityFailure)
     }
@@ -135,6 +139,11 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     /// firmware has no readable PIN (pre-0x07 builds), so no PIN UI is shown.
     @Published private(set) var devicePIN: String?
     @Published private(set) var isReadingPairingPIN = false
+    /// One-time invite code issued by 0x22 0x0A. Never persisted; the firmware
+    /// drops it after one successful pairing or when its TTL expires.
+    @Published private(set) var inviteToken: String?
+    @Published private(set) var inviteTTL: UInt16?
+    @Published private(set) var inviteExpiresAt: Date?
 
     // ponytail: mirrors Android's auto-connect checkbox
     var autoConnectEnabled: Bool {
@@ -192,6 +201,9 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         case readPIN
         case setPIN
         case erase
+        case issueInvite
+        case cancelInvite
+        case inviteStatus
     }
 
     private var awaitingPairing = false
@@ -961,6 +973,32 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         )
     }
 
+    /// P1: ask the firmware for a one-time pairing code. The token is never
+    /// logged and is only held in memory until the sheet is dismissed.
+    func issueInvite(ttl: UInt16 = 300) {
+        beginSecurityRequest(
+            frame: BLESecurityCommand.issueInviteFrame(ttl: ttl),
+            busyState: .issuingInvite,
+            request: .issueInvite
+        )
+    }
+
+    func cancelInvite() {
+        beginSecurityRequest(
+            frame: BLESecurityCommand.cancelInviteFrame(),
+            busyState: .loading,
+            request: .cancelInvite
+        )
+    }
+
+    func refreshInviteStatus() {
+        beginSecurityRequest(
+            frame: BLESecurityCommand.inviteStatusFrame(),
+            busyState: .loading,
+            request: .inviteStatus
+        )
+    }
+
     /// Forgets the device on the app side only: disconnects, stops scanning,
     /// and clears auto-connect/pairing records. The iOS system bond cannot be
     /// removed by the app, so the UI must also direct the user to
@@ -997,6 +1035,9 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                 self.reminderDeviceID = nil
                 self.devicePIN = nil
                 self.isReadingPairingPIN = false
+                self.inviteToken = nil
+                self.inviteTTL = nil
+                self.inviteExpiresAt = nil
                 self.pairingStatus = nil
                 self.securityState = .idle
                 self.connectionState = .disconnected
@@ -1007,7 +1048,8 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     func dismissSecurityResult() {
         switch securityState {
-        case .failure, .pinSaved, .unsupportedFirmware, .erased:
+        case .failure, .pinSaved, .unsupportedFirmware, .erased,
+             .inviteIssued, .inviteCancelled:
             securityState = .idle
         default:
             break
@@ -1075,6 +1117,14 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                 return
             }
             pendingFactoryReminderCheck = false
+            switch request {
+            case .issueInvite, .cancelInvite, .inviteStatus:
+                // Old firmware rejects the new subcommands with 0xE2.
+                finishSecurity(.failure(.inviteUnsupported))
+                return
+            default:
+                break
+            }
             logger.log("Security request rejected, status=0x\(String(format: "%02X", response.status))", category: "BLE", level: .error)
             finishSecurity(.failure(.rejected(response.status)))
             return
@@ -1129,6 +1179,42 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                 busyState: .loading,
                 request: .readPIN
             )
+
+        case .issueInvite:
+            guard let invite = BLESecurityCommand.parseInvite(response.payload) else {
+                finishSecurity(.failure(.invalidResponse))
+                return
+            }
+            DispatchQueue.main.async {
+                self.inviteToken = invite.token
+                self.inviteTTL = invite.ttl
+                self.inviteExpiresAt = Date().addingTimeInterval(TimeInterval(invite.ttl))
+            }
+            finishSecurity(.inviteIssued)
+
+        case .cancelInvite:
+            DispatchQueue.main.async {
+                self.inviteToken = nil
+                self.inviteTTL = nil
+                self.inviteExpiresAt = nil
+            }
+            finishSecurity(.inviteCancelled)
+
+        case .inviteStatus:
+            guard let status = BLESecurityCommand.parseInviteStatus(response.payload) else {
+                finishSecurity(.failure(.invalidResponse))
+                return
+            }
+            DispatchQueue.main.async {
+                if status.active {
+                    self.inviteExpiresAt = Date().addingTimeInterval(TimeInterval(status.remainingSeconds))
+                } else {
+                    self.inviteToken = nil
+                    self.inviteTTL = nil
+                    self.inviteExpiresAt = nil
+                }
+            }
+            finishSecurity(.idle, background: true)
 
         case .erase:
             if let id = connectedPeripheral?.identifier {
