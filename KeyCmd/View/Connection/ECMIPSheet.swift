@@ -194,6 +194,8 @@ struct ECMIPSheet: View {
                 Text("The device rejected the configuration.")
                 Text(verbatim: String(format: "(0x%02X)", status))
             }
+        case .managementLocked:
+            Text("The device is shared with another phone. Unlock it in Pairing & Security with the pairing code, then try again — or connect over USB.")
         case .invalidResponse:
             Text("The device returned an invalid response.")
         case .disconnected:

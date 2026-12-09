@@ -594,3 +594,32 @@
 "Reading pairing PIN..." = "ペアリング PIN を読み取り中...";
 "Read from the device over Bluetooth. It applies the next time a phone pairs." = "Bluetooth 経由でデバイスから読み取ります。次回スマートフォンのペアリング時に適用されます。";
 "PIN copied." = "PIN をコピーしました。";
+
+/* ワンタイム招待コード */
+"One-time invite code" = "ワンタイム招待コード";
+"Invite another iPhone without revealing the permanent PIN. The code works once and expires automatically." = "恒久 PIN を公開せずに別の iPhone を招待できます。コードは 1 回のみ使用でき、自動的に期限切れになります。";
+"Issuing invite code..." = "招待コードを発行中...";
+"Reissue invite code" = "招待コードを再発行";
+"Reissue invite code?" = "招待コードを再発行しますか？";
+"Reissue" = "再発行";
+"A new 6-digit code will be generated and the current one will stop working immediately. The device will also drop this Bluetooth connection in a few seconds so the new phone can pair." = "新しい 6 桁のコードが生成され、現在のコードはすぐに無効になります。新しい iPhone がペアリングできるよう、数秒後にこの Bluetooth 接続も切断されます。";
+"Cancel invite" = "招待をキャンセル";
+"Issue invite code" = "招待コードを発行";
+"Invite code issued." = "招待コードを発行しました。";
+"Invite cancelled." = "招待をキャンセルしました。";
+"This firmware does not support invite codes yet. Update KeyMod firmware to use this feature." = "このファームウェアは招待コードにまだ対応していません。この機能を使用するには KeyMod ファームウェアを更新してください。";
+"Share code" = "コードを共有";
+"Openterface invite code: %@ (single use)" = "Openterface 招待コード：%@（1 回限り）";
+"Expires %@" = "有効期限：%@";
+
+/* 管理アクセスのロック解除（別のスマートフォンと共有中） */
+"Unlock Management Access" = "管理アクセスのロック解除";
+"This device is shared with another phone, so commands that change settings are locked over Bluetooth. Enter the pairing code to unlock them. The unlock applies to this connection only, and plugging in USB never needs it." = "このデバイスは別のスマートフォンと共有されているため、Bluetooth 経由で設定を変更するコマンドはロックされています。ペアリングコードを入力するとロックが解除されます。解除はこの接続のみに有効で、USB 接続では必要ありません。";
+"Pairing code" = "ペアリングコード";
+"Unlock" = "ロック解除";
+"Checking code..." = "コードを確認しています...";
+"Unlocked for this connection." = "この接続でロックを解除しました。";
+"That code was refused. After five wrong entries the device stops accepting codes on this connection until you reconnect, so disconnect and connect again before trying once more." = "コードが拒否されました。同じ接続で 5 回間違えると、再接続するまでデバイスはコードを受け付けません。切断して再接続してから、もう一度お試しください。";
+"The device is shared with another phone. Unlock management access with the pairing code, or connect over USB." = "デバイスは別のスマートフォンと共有されています。ペアリングコードで管理アクセスを解除するか、USB で接続してください。";
+"The pairing code was refused. After five wrong tries, reconnect before trying again." = "ペアリングコードが拒否されました。5回連続で間違えると再接続が必要です。";
+"The device is shared with another phone. Unlock it in Pairing & Security with the pairing code, then try again — or connect over USB." = "デバイスは別のスマートフォンと共有されています。「ペアリングとセキュリティ」でペアリングコードを使ってロックを解除してから再試行するか、USB で接続してください。";

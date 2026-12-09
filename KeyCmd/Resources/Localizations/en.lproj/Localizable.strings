@@ -626,3 +626,32 @@
 "Reading pairing PIN..." = "Reading pairing PIN...";
 "Read from the device over Bluetooth. It applies the next time a phone pairs." = "Read from the device over Bluetooth. It applies the next time a phone pairs.";
 "PIN copied." = "PIN copied.";
+
+/* One-time invite code */
+"One-time invite code" = "One-time invite code";
+"Invite another iPhone without revealing the permanent PIN. The code works once and expires automatically." = "Invite another iPhone without revealing the permanent PIN. The code works once and expires automatically.";
+"Issuing invite code..." = "Issuing invite code...";
+"Reissue invite code" = "Reissue invite code";
+"Reissue invite code?" = "Reissue invite code?";
+"Reissue" = "Reissue";
+"A new 6-digit code will be generated and the current one will stop working immediately. The device will also drop this Bluetooth connection in a few seconds so the new phone can pair." = "A new 6-digit code will be generated and the current one will stop working immediately. The device will also drop this Bluetooth connection in a few seconds so the new phone can pair.";
+"Cancel invite" = "Cancel invite";
+"Issue invite code" = "Issue invite code";
+"Invite code issued." = "Invite code issued.";
+"Invite cancelled." = "Invite cancelled.";
+"This firmware does not support invite codes yet. Update KeyMod firmware to use this feature." = "This firmware does not support invite codes yet. Update KeyMod firmware to use this feature.";
+"Share code" = "Share code";
+"Openterface invite code: %@ (single use)" = "Openterface invite code: %@ (single use)";
+"Expires %@" = "Expires %@";
+
+/* Owner authority unlock (device shared with another phone) */
+"Unlock Management Access" = "Unlock Management Access";
+"This device is shared with another phone, so commands that change settings are locked over Bluetooth. Enter the pairing code to unlock them. The unlock applies to this connection only, and plugging in USB never needs it." = "This device is shared with another phone, so commands that change settings are locked over Bluetooth. Enter the pairing code to unlock them. The unlock applies to this connection only, and plugging in USB never needs it.";
+"Pairing code" = "Pairing code";
+"Unlock" = "Unlock";
+"Checking code..." = "Checking code...";
+"Unlocked for this connection." = "Unlocked for this connection.";
+"That code was refused. After five wrong entries the device stops accepting codes on this connection until you reconnect, so disconnect and connect again before trying once more." = "That code was refused. After five wrong entries the device stops accepting codes on this connection until you reconnect, so disconnect and connect again before trying once more.";
+"The device is shared with another phone. Unlock management access with the pairing code, or connect over USB." = "The device is shared with another phone. Unlock management access with the pairing code, or connect over USB.";
+"The pairing code was refused. After five wrong tries, reconnect before trying again." = "The pairing code was refused. After five wrong tries, reconnect before trying again.";
+"The device is shared with another phone. Unlock it in Pairing & Security with the pairing code, then try again — or connect over USB." = "The device is shared with another phone. Unlock it in Pairing & Security with the pairing code, then try again — or connect over USB.";

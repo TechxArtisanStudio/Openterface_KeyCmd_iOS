@@ -624,3 +624,32 @@
 "Reading pairing PIN..." = "正在读取配对码...";
 "Read from the device over Bluetooth. It applies the next time a phone pairs." = "通过蓝牙从设备读取，下次手机配对时生效。";
 "PIN copied." = "配对码已复制。";
+
+/* 一次性邀请码 */
+"One-time invite code" = "一次性邀请码";
+"Invite another iPhone without revealing the permanent PIN. The code works once and expires automatically." = "无需透露永久配对码即可邀请另一台 iPhone。该码仅可使用一次，并会自动过期。";
+"Issuing invite code..." = "正在签发邀请码...";
+"Reissue invite code" = "重新签发邀请码";
+"Reissue invite code?" = "重新签发邀请码？";
+"Reissue" = "重新签发";
+"A new 6-digit code will be generated and the current one will stop working immediately. The device will also drop this Bluetooth connection in a few seconds so the new phone can pair." = "将生成新的 6 位邀请码，当前邀请码立即失效。设备还会在几秒后断开此蓝牙连接，以便新手机进行配对。";
+"Cancel invite" = "取消邀请";
+"Issue invite code" = "签发邀请码";
+"Invite code issued." = "邀请码已签发。";
+"Invite cancelled." = "邀请已取消。";
+"This firmware does not support invite codes yet. Update KeyMod firmware to use this feature." = "当前固件尚不支持邀请码。请更新 KeyMod 固件后使用此功能。";
+"Share code" = "分享邀请码";
+"Openterface invite code: %@ (single use)" = "Openterface 邀请码：%@（单次使用）";
+"Expires %@" = "过期时间：%@";
+
+/* 管理权限解锁（设备已与其他手机共享） */
+"Unlock Management Access" = "解锁管理权限";
+"This device is shared with another phone, so commands that change settings are locked over Bluetooth. Enter the pairing code to unlock them. The unlock applies to this connection only, and plugging in USB never needs it." = "此设备已与其他手机共享，因此通过蓝牙修改设置的命令会被锁定。输入配对码即可解锁。解锁仅对当前连接有效，改用 USB 连接则无需解锁。";
+"Pairing code" = "配对码";
+"Unlock" = "解锁";
+"Checking code..." = "正在校验配对码...";
+"Unlocked for this connection." = "已为当前连接解锁。";
+"That code was refused. After five wrong entries the device stops accepting codes on this connection until you reconnect, so disconnect and connect again before trying once more." = "配对码被拒绝。同一连接连续输错五次后，设备将不再接受配对码，请断开后重新连接再试。";
+"The device is shared with another phone. Unlock management access with the pairing code, or connect over USB." = "设备已与其他手机共享。请用配对码解锁管理权限，或改用 USB 连接。";
+"The pairing code was refused. After five wrong tries, reconnect before trying again." = "配对码被拒绝。连续输错五次后需重新连接再试。";
+"The device is shared with another phone. Unlock it in Pairing & Security with the pairing code, then try again — or connect over USB." = "设备已与其他手机共享。请先在「配对与安全」中用配对码解锁，然后重试；或改用 USB 连接。";

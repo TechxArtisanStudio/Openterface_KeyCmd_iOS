@@ -9,15 +9,26 @@ import Foundation
 /// Set PIN: 57 AB 00 22 07 04 <6 ASCII digits> <sum>, reply A2 [status].
 /// Read PIN: 57 AB 00 22 01 07 <sum>, reply A2 [status][6 ASCII digits].
 /// Erase:   57 AB 00 22 01 02 <sum>, reply A2 [status], then the device reboots.
+/// Unlock:  57 AB 00 22 07 0E <6 ASCII digits> <sum>, reply A2 [status].
 /// Success responses use cmd|0x80 (0xA2), failures cmd|0xC0 (0xE2).
 /// Older firmware rejects 0x07, which means the PIN cannot be read there.
 /// The firmware rejects 0x05 over BLE.
+///
+/// Authority model (firmware 2026-12-09 revision 2): a management command
+/// (`0x02`, `0x04`, `0x07`, `0x0A`, `0x0B`, `0x0D`, `0x23`, `0x26`, `0x31`)
+/// sent over BLE is accepted only from USB, from a link that unlocked itself
+/// with `0x0E`, or from a device that has never been shared (one bond).
+/// Otherwise the firmware answers `0xE7`. The unlock is bound to the current
+/// connection and dies with it — it is not a persisted setting.
 enum BLESecurityCommand {
     static let cmd: UInt8 = 0x22
     static let responseCommands: Set<UInt8> = [0xA2, 0xE2]
 
     static let factoryPIN = "666666"
     static let pinLength = 6
+
+    /// Status the firmware returns when the link has no management authority.
+    static let statusDenied: UInt8 = 0xE7
 
     struct Status: Equatable {
         let bondCount: UInt8
@@ -63,6 +74,15 @@ enum BLESecurityCommand {
 
     static func inviteStatusFrame() -> Data {
         BLENameCommand.frame(cmd: cmd, payload: [0x0C])
+    }
+
+    /// 0x22 0x0E <6 digits>: prove knowledge of the pairing code on this link.
+    /// Deliberately not gated by the firmware — it is what grants authority.
+    /// Five wrong codes retire the connection, so the caller should stop
+    /// retrying and ask the user to reconnect.
+    static func unlockFrame(_ pin: String) -> Data? {
+        guard validatePIN(pin) else { return nil }
+        return BLENameCommand.frame(cmd: cmd, payload: [0x0E] + Array(pin.utf8))
     }
 
     // MARK: - Validation

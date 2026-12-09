@@ -596,3 +596,32 @@
 "Reading pairing PIN..." = "Lecture du PIN d'appairage...";
 "Read from the device over Bluetooth. It applies the next time a phone pairs." = "Lu depuis l'appareil via Bluetooth. Il s'applique au prochain appairage d'un téléphone.";
 "PIN copied." = "PIN copié.";
+
+/* Code d'invitation à usage unique */
+"One-time invite code" = "Code d'invitation à usage unique";
+"Invite another iPhone without revealing the permanent PIN. The code works once and expires automatically." = "Invitez un autre iPhone sans révéler le PIN permanent. Le code ne fonctionne qu'une fois et expire automatiquement.";
+"Issuing invite code..." = "Émission du code d'invitation...";
+"Reissue invite code" = "Réémettre le code d'invitation";
+"Reissue invite code?" = "Réémettre le code d'invitation ?";
+"Reissue" = "Réémettre";
+"A new 6-digit code will be generated and the current one will stop working immediately. The device will also drop this Bluetooth connection in a few seconds so the new phone can pair." = "Un nouveau code à 6 chiffres sera généré et le code actuel cessera immédiatement de fonctionner. L'appareil coupera également cette connexion Bluetooth dans quelques secondes pour permettre l'appairage du nouvel iPhone.";
+"Cancel invite" = "Annuler l'invitation";
+"Issue invite code" = "Émettre un code d'invitation";
+"Invite code issued." = "Code d'invitation émis.";
+"Invite cancelled." = "Invitation annulée.";
+"This firmware does not support invite codes yet. Update KeyMod firmware to use this feature." = "Ce firmware ne prend pas encore en charge les codes d'invitation. Mettez à jour le firmware KeyMod pour utiliser cette fonctionnalité.";
+"Share code" = "Partager le code";
+"Openterface invite code: %@ (single use)" = "Code d'invitation Openterface : %@ (usage unique)";
+"Expires %@" = "Expire le %@";
+
+/* Déblocage de l'accès à la gestion (appareil partagé) */
+"Unlock Management Access" = "Débloquer l'accès à la gestion";
+"This device is shared with another phone, so commands that change settings are locked over Bluetooth. Enter the pairing code to unlock them. The unlock applies to this connection only, and plugging in USB never needs it." = "Cet appareil est partagé avec un autre téléphone : les commandes qui modifient les réglages sont verrouillées en Bluetooth. Saisissez le code d'appairage pour les débloquer. Le déblocage ne vaut que pour cette connexion ; en USB, il n'est jamais nécessaire.";
+"Pairing code" = "Code d'appairage";
+"Unlock" = "Débloquer";
+"Checking code..." = "Vérification du code...";
+"Unlocked for this connection." = "Débloqué pour cette connexion.";
+"That code was refused. After five wrong entries the device stops accepting codes on this connection until you reconnect, so disconnect and connect again before trying once more." = "Ce code a été refusé. Après cinq erreurs sur la même connexion, l'appareil n'accepte plus de code avant une reconnexion : déconnectez-vous, reconnectez-vous, puis réessayez.";
+"The device is shared with another phone. Unlock management access with the pairing code, or connect over USB." = "L'appareil est partagé avec un autre téléphone. Débloquez l'accès à la gestion avec le code d'appairage, ou connectez-vous en USB.";
+"The pairing code was refused. After five wrong tries, reconnect before trying again." = "Le code d'appairage a été refusé. Après cinq essais erronés, reconnectez-vous avant de réessayer.";
+"The device is shared with another phone. Unlock it in Pairing & Security with the pairing code, then try again — or connect over USB." = "L'appareil est partagé avec un autre téléphone. Débloquez-le dans « Appairage et sécurité » avec le code d'appairage, puis réessayez — ou connectez-vous en USB.";
