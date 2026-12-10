@@ -555,7 +555,7 @@
 "First-time pairing uses the device pairing PIN (factory default 666666)." = "初回のペアリングにはデバイスの PIN を使用します（工場出荷時は 666666）。";
 "Paired phones: %lld of %lld" = "ペアリング済みスマートフォン：%lld / %lld";
 "Pairing slot is full" = "ペアリングスロットがいっぱいです";
-"Only one phone can be paired by default. More slots can be configured over USB." = "既定では 1 台のスマートフォンのみペアリングできます。追加のスロットは USB で設定できます。";
+"Phones that join with a one-time share code are forgotten when the device restarts." = "ワンタイム共有コードで参加したスマートフォンは、デバイスの再起動時に記憶されません。";
 "Loading pairing status..." = "ペアリング状態を読み込み中...";
 "This device firmware has no pairing PIN. Pairing is handled by iOS Settings > Bluetooth." = "このデバイスのファームウェアにはペアリング PIN がありません。ペアリングは iOS の「設定 > Bluetooth」で行います。";
 "Pairing PIN updated." = "ペアリング PIN を更新しました。";
@@ -567,7 +567,7 @@
 "PINs do not match." = "PIN が一致しません。";
 "The PIN is used the next time a phone pairs. The current pairing stays connected." = "PIN は次回のペアリング時に使用されます。現在のペアリングは接続されたままです。";
 "Reset Pairing" = "ペアリングをリセット";
-"This erases all pairing records, restores the PIN to 666666, keeps one pairing slot, and restarts the device." = "デバイス上のすべてのペアリング記録を削除し、PIN を 666666 に戻し、ペアリングスロットを 1 つだけ残してデバイスを再起動します。";
+"This erases all pairing records, restores the PIN to 666666, resets the pairing slot limit to the default, and restarts the device." = "デバイス上のすべてのペアリング記録を削除し、PIN を 666666 に戻し、ペアリングスロット数の上限を既定値に戻してデバイスを再起動します。";
 "Reset Pairing and Restart" = "ペアリングをリセットして再起動";
 "Pairing reset. Waiting for the device to restart..." = "ペアリングをリセットしました。デバイスの再起動を待っています...";
 "Before pairing with another phone:" = "別のスマートフォンとペアリングする前に：";
@@ -613,13 +613,6 @@
 "Expires %@" = "有効期限：%@";
 
 /* 管理アクセスのロック解除（別のスマートフォンと共有中） */
-"Unlock Management Access" = "管理アクセスのロック解除";
-"This device is shared with another phone, so commands that change settings are locked over Bluetooth. Enter the pairing code to unlock them. The unlock applies to this connection only, and plugging in USB never needs it." = "このデバイスは別のスマートフォンと共有されているため、Bluetooth 経由で設定を変更するコマンドはロックされています。ペアリングコードを入力するとロックが解除されます。解除はこの接続のみに有効で、USB 接続では必要ありません。";
-"Pairing code" = "ペアリングコード";
-"Unlock" = "ロック解除";
-"Checking code..." = "コードを確認しています...";
-"Unlocked for this connection." = "この接続でロックを解除しました。";
-"That code was refused. After five wrong entries the device stops accepting codes on this connection until you reconnect, so disconnect and connect again before trying once more." = "コードが拒否されました。同じ接続で 5 回間違えると、再接続するまでデバイスはコードを受け付けません。切断して再接続してから、もう一度お試しください。";
-"The device is shared with another phone. Unlock management access with the pairing code, or connect over USB." = "デバイスは別のスマートフォンと共有されています。ペアリングコードで管理アクセスを解除するか、USB で接続してください。";
-"The pairing code was refused. After five wrong tries, reconnect before trying again." = "ペアリングコードが拒否されました。5回連続で間違えると再接続が必要です。";
-"The device is shared with another phone. Unlock it in Pairing & Security with the pairing code, then try again — or connect over USB." = "デバイスは別のスマートフォンと共有されています。「ペアリングとセキュリティ」でペアリングコードを使ってロックを解除してから再試行するか、USB で接続してください。";
+
+/* Settings refused because this link joined with a one-time share code */
+"This phone joined with a one-time share code, so it can use the keyboard but cannot change device settings. The owner has to change them." = "このスマートフォンはワンタイム共有コードで接続しているため、キーボードは使えますが、デバイス設定は変更できません。設定は所有者が変更してください。";

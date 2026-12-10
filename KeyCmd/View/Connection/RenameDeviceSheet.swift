@@ -136,7 +136,7 @@ struct RenameDeviceSheet: View {
                 Text(verbatim: String(format: "(0x%02X)", status))
             }
         case .managementLocked:
-            Text("The device is shared with another phone. Unlock it in Pairing & Security with the pairing code, then try again — or connect over USB.")
+            Text("This phone joined with a one-time share code, so it can use the keyboard but cannot change device settings. The owner has to change them.")
         case .disconnected:
             Text("Disconnected before the device confirmed the rename.")
         case .reconnectTimeout:

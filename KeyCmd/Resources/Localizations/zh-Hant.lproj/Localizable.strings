@@ -555,7 +555,7 @@
 "First-time pairing uses the device pairing PIN (factory default 666666)." = "首次配對需使用裝置配對碼（出廠為 666666）。";
 "Paired phones: %lld of %lld" = "已配對手機：%lld / %lld";
 "Pairing slot is full" = "配對槽已滿";
-"Only one phone can be paired by default. More slots can be configured over USB." = "預設僅允許 1 支手機配對。更多槽位需透過 USB 設定。";
+"Phones that join with a one-time share code are forgotten when the device restarts." = "使用一次性分享碼連接的手機，在裝置重新啟動後不會被記住。";
 "Loading pairing status..." = "正在讀取配對狀態…";
 "This device firmware has no pairing PIN. Pairing is handled by iOS Settings > Bluetooth." = "此裝置韌體沒有配對碼。配對由 iOS 的「設定 > 藍牙」完成。";
 "Pairing PIN updated." = "配對碼已更新。";
@@ -567,7 +567,7 @@
 "PINs do not match." = "兩次輸入的配對碼不一致。";
 "The PIN is used the next time a phone pairs. The current pairing stays connected." = "配對碼僅用於下一次配對；目前已配對的手機保持連線。";
 "Reset Pairing" = "重設配對";
-"This erases all pairing records, restores the PIN to 666666, keeps one pairing slot, and restarts the device." = "將刪除裝置上的全部配對記錄，配對碼恢復為 666666，僅保留 1 個配對槽，隨後裝置重新啟動。";
+"This erases all pairing records, restores the PIN to 666666, resets the pairing slot limit to the default, and restarts the device." = "將刪除裝置上的全部配對記錄，配對碼恢復為 666666，配對槽位上限恢復為預設值，隨後裝置重新啟動。";
 "Reset Pairing and Restart" = "重設配對並重新啟動";
 "Pairing reset. Waiting for the device to restart..." = "配對已重設，等待裝置重新啟動…";
 "Before pairing with another phone:" = "與另一支手機配對前：";
@@ -613,13 +613,6 @@
 "Expires %@" = "過期時間：%@";
 
 /* 管理權限解鎖（裝置已與其他手機共享） */
-"Unlock Management Access" = "解鎖管理權限";
-"This device is shared with another phone, so commands that change settings are locked over Bluetooth. Enter the pairing code to unlock them. The unlock applies to this connection only, and plugging in USB never needs it." = "此裝置已與其他手機共享，因此透過藍牙修改設定的命令會被鎖定。輸入配對碼即可解鎖。解鎖僅對目前連線有效，改用 USB 連線則無需解鎖。";
-"Pairing code" = "配對碼";
-"Unlock" = "解鎖";
-"Checking code..." = "正在驗證配對碼...";
-"Unlocked for this connection." = "已為目前連線解鎖。";
-"That code was refused. After five wrong entries the device stops accepting codes on this connection until you reconnect, so disconnect and connect again before trying once more." = "配對碼被拒絕。同一連線連續輸入錯誤五次後，裝置將不再接受配對碼，請中斷後重新連線再試。";
-"The device is shared with another phone. Unlock management access with the pairing code, or connect over USB." = "裝置已與其他手機共享。請用配對碼解鎖管理權限，或改用 USB 連線。";
-"The pairing code was refused. After five wrong tries, reconnect before trying again." = "配對碼被拒絕。連續輸錯五次後需重新連線再試。";
-"The device is shared with another phone. Unlock it in Pairing & Security with the pairing code, then try again — or connect over USB." = "裝置已與其他手機共享。請先在「配對與安全性」中用配對碼解鎖，然後重試；或改用 USB 連線。";
+
+/* Settings refused because this link joined with a one-time share code */
+"This phone joined with a one-time share code, so it can use the keyboard but cannot change device settings. The owner has to change them." = "此手機透過一次性分享碼加入，可以使用鍵盤，但不能修改裝置設定。需要由機主修改。";

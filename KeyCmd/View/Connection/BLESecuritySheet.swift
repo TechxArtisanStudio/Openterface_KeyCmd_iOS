@@ -10,7 +10,6 @@ struct BLESecuritySheet: View {
     @ObservedObject var themeManager = ThemeManager.shared
     @State private var newPIN = ""
     @State private var confirmPIN = ""
-    @State private var unlockPIN = ""
     @State private var showPINReveal = false
     @State private var didCopyPIN = false
     @State private var showResetConfirm = false
@@ -21,7 +20,7 @@ struct BLESecuritySheet: View {
 
     private var isBusy: Bool {
         switch bleManager.securityState {
-        case .loading, .savingPIN, .erasing, .issuingInvite, .unlocking: return true
+        case .loading, .savingPIN, .erasing, .issuingInvite: return true
         default: return false
         }
     }
@@ -49,8 +48,6 @@ struct BLESecuritySheet: View {
                         erasedView
                     } else {
                         statusView
-
-                        unlockSection
 
                         pairingPINSection
 
@@ -97,7 +94,7 @@ struct BLESecuritySheet: View {
             }
         }
         .confirmationDialog(
-            "This erases all pairing records, restores the PIN to 666666, keeps one pairing slot, and restarts the device.",
+            "This erases all pairing records, restores the PIN to 666666, resets the pairing slot limit to the default, and restarts the device.",
             isPresented: $showResetConfirm,
             titleVisibility: .visible
         ) {
@@ -134,7 +131,7 @@ struct BLESecuritySheet: View {
                         .font(.caption)
                         .foregroundColor(.orange)
                 }
-                Text("Only one phone can be paired by default. More slots can be configured over USB.")
+                Text("Phones that join with a one-time share code are forgotten when the device restarts.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -152,8 +149,7 @@ struct BLESecuritySheet: View {
                     .font(.caption)
                     .foregroundColor(.red)
             case .idle, .ready, .savingPIN, .pinSaved, .erasing, .erased,
-                 .issuingInvite, .inviteIssued, .inviteCancelled,
-                 .unlocking, .unlocked:
+                 .issuingInvite, .inviteIssued, .inviteCancelled:
                 EmptyView()
             }
         }
@@ -181,76 +177,6 @@ struct BLESecuritySheet: View {
         if bleManager.securityState == .erasing {
             progressRow(text: Text("Resetting pairing..."))
         }
-    }
-
-    /// Shown once the device refused a management command with 0xE7 (or after
-    /// an unlock attempt), so "not permitted" always has a visible way out.
-    private var showsUnlock: Bool {
-        if bleManager.needsManagementUnlock { return true }
-        switch bleManager.securityState {
-        case .unlocking, .unlocked: return true
-        case .failure(.unlockRejected), .failure(.managementLocked): return true
-        default: return false
-        }
-    }
-
-    @ViewBuilder
-    private var unlockSection: some View {
-        if showsUnlock {
-            Divider()
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Unlock Management Access")
-                    .font(.system(size: 15, weight: .bold))
-
-                if bleManager.securityState == .unlocked {
-                    Label("Unlocked for this connection.", systemImage: "lock.open.fill")
-                        .font(.system(size: 13))
-                        .foregroundColor(.green)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("This device is shared with another phone, so commands that change settings are locked over Bluetooth. Enter the pairing code to unlock them. The unlock applies to this connection only, and plugging in USB never needs it.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    SecureField("Pairing code", text: $unlockPIN)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 15, design: .monospaced))
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
-                        .disabled(isBusy)
-
-                    Button(action: {
-                        bleManager.unlockManagement(with: unlockPIN)
-                        unlockPIN = ""
-                    }) {
-                        Text("Unlock")
-                            .font(.system(size: 16, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 44)
-                            .background(canUnlock ? themeManager.accentColor : Color.gray.opacity(0.3))
-                            .foregroundColor(.white)
-                            .cornerRadius(10)
-                    }
-                    .disabled(!canUnlock)
-
-                    if bleManager.securityState == .unlocking {
-                        progressRow(text: Text("Checking code..."))
-                    }
-                    if case .failure(.unlockRejected) = bleManager.securityState {
-                        Text("That code was refused. After five wrong entries the device stops accepting codes on this connection until you reconnect, so disconnect and connect again before trying once more.")
-                            .font(.caption)
-                            .foregroundColor(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
-    }
-
-    private var canUnlock: Bool {
-        BLESecurityCommand.validatePIN(unlockPIN) && !isBusy
     }
 
     /// P1: single-use pairing passkey issued by the firmware. AirDrop carries
@@ -506,7 +432,7 @@ struct BLESecuritySheet: View {
             Text("Reset Pairing")
                 .font(.system(size: 15, weight: .bold))
 
-            Text("This erases all pairing records, restores the PIN to 666666, keeps one pairing slot, and restarts the device.")
+            Text("This erases all pairing records, restores the PIN to 666666, resets the pairing slot limit to the default, and restarts the device.")
                 .font(.caption)
                 .foregroundColor(.secondary)
 
@@ -613,9 +539,7 @@ struct BLESecuritySheet: View {
         case .inviteUnsupported:
             Text("This firmware does not support one-time invite codes.")
         case .managementLocked:
-            Text("The device is shared with another phone. Unlock management access with the pairing code, or connect over USB.")
-        case .unlockRejected:
-            Text("The pairing code was refused. After five wrong tries, reconnect before trying again.")
+            Text("This phone joined with a one-time share code, so it can use the keyboard but cannot change device settings. The owner has to change them.")
         }
     }
 }

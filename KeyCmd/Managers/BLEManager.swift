@@ -66,12 +66,11 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         case invalidResponse
         case disconnected
         case inviteUnsupported
-        /// 0xE7 on a management command: the device is shared and this link has
-        /// not unlocked itself with the pairing code yet.
+        /// 0xE7 (or 0xEA on the BLE-ETH side) on a management command: this
+        /// link paired with a one-time share code, so the firmware refuses
+        /// settings changes on it. Nothing the app can do — the owner has to
+        /// change the setting, or the user connects over USB.
         case managementLocked
-        /// The firmware refused 0x0E: wrong code, or this connection already
-        /// spent its five attempts.
-        case unlockRejected
     }
 
     enum SecurityState: Equatable {
@@ -85,8 +84,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         case issuingInvite
         case inviteIssued
         case inviteCancelled
-        case unlocking
-        case unlocked
         case unsupportedFirmware
         case failure(SecurityFailure)
     }
@@ -156,14 +153,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published private(set) var inviteToken: String?
     @Published private(set) var inviteTTL: UInt16?
     @Published private(set) var inviteExpiresAt: Date?
-    /// True once this connection proved the pairing code with 0x22 0x0E. The
-    /// firmware binds the unlock to the link, so this is cleared on disconnect
-    /// and never persisted.
-    @Published private(set) var isManagementUnlocked: Bool = false
-    /// Set when the device refused a management command with 0xE7 (or 0xEA on
-    /// the BLE-ETH side). Drives the "enter the pairing code" section, so the
-    /// user is never left guessing why rename / network / share stopped working.
-    @Published private(set) var needsManagementUnlock: Bool = false
 
     // ponytail: mirrors Android's auto-connect checkbox
     var autoConnectEnabled: Bool {
@@ -224,7 +213,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         case issueInvite
         case cancelInvite
         case inviteStatus
-        case unlock
     }
 
     private var awaitingPairing = false
@@ -239,15 +227,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     /// the reminder is shown only if 0x07 reads back 666666.
     private var pendingFactoryReminderCheck = false
     private var awaitingResetDisconnect = false
-    /// Pairing code learned while the link still had authority: a successful
-    /// 0x07 read, a successful 0x04 write, or a successful 0x0E unlock. Once a
-    /// second phone is paired the device refuses 0x07, so without this the app
-    /// would have no way to answer its own unlock prompt. Memory only, keyed by
-    /// device, never written to UserDefaults, cleared on forget/reset.
-    private var cachedPIN: (id: UUID, pin: String)?
-    /// Code travelling with the in-flight 0x0E frame. Only cached if the device
-    /// accepts it, so a typo never becomes the remembered value.
-    private var cachedPendingPIN: String?
     /// Code carried by the in-flight 0x04 write, cached once acknowledged.
     private var pendingSetPIN: String?
 
@@ -573,24 +552,12 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             self.showPopupBinding?.wrappedValue = false
         }
 
-        // Probe security only when the factory-PIN reminder needs the real PIN.
+        // Probe the PIN only when the factory-PIN reminder needs the real value.
         // Old firmware has no PIN concept at all: probing on every connection
         // would only add a 0x03 round trip and a stuck scanner on firmware that
         // does not answer, while the pairing sheet re-reads status on open.
-        let canAutoUnlock = cachedPIN?.id == peripheral.identifier
         if pendingFactoryReminderCheck {
-            if canAutoUnlock {
-                // A shared device refuses 0x07 until the link unlocks, so unlock
-                // first; the 0x0E handler chains the PIN read that raises the
-                // reminder, keeping the probe count identical.
-                autoUnlockIfPossible()
-            } else {
-                fetchSecurityStatus()
-            }
-        } else if canAutoUnlock {
-            // No probe needed, but the device may have been shared since the
-            // last connection: reclaim authority silently while we can.
-            autoUnlockIfPossible()
+            fetchSecurityStatus()
         }
     }
 
@@ -755,10 +722,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             self.pairingIssue = nil
             self.securityState = .idle
             self.showFactoryPINReminder = false
-            // Authority belongs to the link that proved the code; a fresh
-            // connection starts without it.
-            self.isManagementUnlocked = false
-            self.needsManagementUnlock = false
         }
         beginConnecting(to: peripheral, isReconnecting: false)
     }
@@ -855,8 +818,8 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         guard response.isSuccess else {
             logger.log("Rename rejected, status=0x\(String(format: "%02X", response.status))", category: "BLE", level: .error)
             if response.status == BLESecurityCommand.statusDenied {
-                // Shared device, locked link: 0x23 is a management command.
-                DispatchQueue.main.async { self.needsManagementUnlock = true }
+                // 0x23 is a management command: this link paired with a
+                // one-time share code, so the device refuses it outright.
                 finishRename(.failure(.managementLocked))
                 return
             }
@@ -945,9 +908,8 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         guard response.status == 0x00 else {
             logger.log("ECM IP request rejected, status=0x\(String(format: "%02X", response.status))", category: "BLE", level: .error)
             // 0xE7 (CH9329 0x26) and 0xEA (BLE-ETH SET_*) both mean "this link
-            // has no authority": the device is shared and locked.
+            // has no authority": it paired with a one-time share code.
             if response.status == BLESecurityCommand.statusDenied || response.status == 0xEA {
-                DispatchQueue.main.async { self.needsManagementUnlock = true }
                 finishECM(.failure(.managementLocked))
                 return
             }
@@ -1061,31 +1023,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         )
     }
 
-    /// Prove knowledge of the pairing code on the current link (0x22 0x0E).
-    /// Needed whenever the device is shared: from the second bonded phone on,
-    /// every management command answers 0xE7 until this succeeds.
-    func unlockManagement(with pin: String) {
-        guard let frame = BLESecurityCommand.unlockFrame(pin) else { return }
-        cachedPendingPIN = pin
-        beginSecurityRequest(
-            frame: frame,
-            busyState: .unlocking,
-            request: .unlock
-        )
-    }
-
-    /// Auto-unlock on connect when this session already learned the code.
-    /// Runs on bleQueue, only after the link is encrypted (FFF1 notify on),
-    /// because an unencrypted 0x0E would be dropped by the firmware anyway.
-    private func autoUnlockIfPossible() {
-        guard !isManagementUnlocked, let cached = cachedPIN,
-              cached.id == connectedPeripheral?.identifier,
-              securityScanner == nil, renameScanner == nil, ecmScanner == nil,
-              let frame = BLESecurityCommand.unlockFrame(cached.pin) else { return }
-        logger.log("Unlocking management access with the cached code", category: "BLE")
-        beginSecurityRequest(frame: frame, busyState: .unlocking, request: .unlock)
-    }
-
     /// Forgets the device on the app side only: disconnects, stops scanning,
     /// and clears auto-connect/pairing records. The iOS system bond cannot be
     /// removed by the app, so the UI must also direct the user to
@@ -1103,10 +1040,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             if ecmScanner != nil { finishECM(.failure(.disconnected)) }
             if securityScanner != nil { finishSecurity(.failure(.disconnected)) }
 
-            // The user is walking away from this device: forget the code too,
-            // so it never auto-unlocks a later connection.
-            cachedPIN = nil
-            cachedPendingPIN = nil
             pendingSetPIN = nil
 
             let identifier = connectedPeripheral?.identifier
@@ -1128,8 +1061,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                 self.reminderDeviceID = nil
                 self.devicePIN = nil
                 self.isReadingPairingPIN = false
-                self.isManagementUnlocked = false
-                self.needsManagementUnlock = false
                 self.inviteToken = nil
                 self.inviteTTL = nil
                 self.inviteExpiresAt = nil
@@ -1144,7 +1075,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     func dismissSecurityResult() {
         switch securityState {
         case .failure, .pinSaved, .unsupportedFirmware, .erased,
-             .inviteIssued, .inviteCancelled, .unlocked:
+             .inviteIssued, .inviteCancelled:
             securityState = .idle
         default:
             break
@@ -1203,15 +1134,10 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             if request == .readPIN {
                 pendingFactoryReminderCheck = false
                 if response.status == BLESecurityCommand.statusDenied {
-                    // Shared device: 0x07 is a management command, so the read
-                    // itself is the cheapest authority probe. Surface the
-                    // unlock prompt instead of pretending the PIN is unknown,
-                    // and keep the value cached earlier in this session.
-                    DispatchQueue.main.async {
-                        self.isReadingPairingPIN = false
-                        self.isManagementUnlocked = false
-                        self.needsManagementUnlock = true
-                    }
+                    // 0x07 is a management command, so the read itself is the
+                    // cheapest authority probe: a refusal means this link
+                    // paired with a one-time share code.
+                    DispatchQueue.main.async { self.isReadingPairingPIN = false }
                     finishSecurity(.failure(.managementLocked), background: true)
                     // 0x0C is not gated, so the invite banner can still be
                     // corrected while the link is locked.
@@ -1230,16 +1156,8 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             }
             pendingFactoryReminderCheck = false
             if response.status == BLESecurityCommand.statusDenied {
-                // 0x0E is the unlock call itself, so a 0xE7 here means the code
-                // was wrong (or the five-attempt budget is spent) — not that the
-                // link is locked. Saying "unlock first" would be circular.
-                if request == .unlock {
-                    finishSecurity(.failure(.unlockRejected))
-                    return
-                }
-                // Shared device, locked link. This is not "old firmware": the
-                // user has to unlock with the pairing code (or use USB).
-                DispatchQueue.main.async { self.needsManagementUnlock = true }
+                // A one-time share link: the firmware refuses every management
+                // command on it, and there is no in-app way to earn authority.
                 finishSecurity(.failure(.managementLocked))
                 return
             }
@@ -1247,10 +1165,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             case .issueInvite, .cancelInvite, .inviteStatus:
                 // Old firmware rejects the new subcommands with 0xE2/0xE3.
                 finishSecurity(.failure(.inviteUnsupported))
-                return
-            case .unlock:
-                // Non-0xE7 rejection: the frame itself was refused (0xE5 ...).
-                finishSecurity(.failure(.rejected(response.status)))
                 return
             default:
                 break
@@ -1284,18 +1198,9 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                 && pin == BLESecurityCommand.factoryPIN
             pendingFactoryReminderCheck = false
             let deviceID = connectedPeripheral?.identifier
-            // A readable PIN proves this link has authority; keep it so a later
-            // reconnect on the same device can unlock without a prompt.
-            if let pin, let deviceID { cachedPIN = (deviceID, pin) }
             DispatchQueue.main.async {
                 self.isReadingPairingPIN = false
                 self.devicePIN = pin
-                // Readable 0x07 implies authority, so the unlock prompt (if any)
-                // is stale — e.g. the second phone was forgotten meanwhile.
-                if pin != nil {
-                    self.isManagementUnlocked = true
-                    self.needsManagementUnlock = false
-                }
                 // Only a real 666666 read raises the hint; any other value also
                 // clears a stale banner (e.g. the PIN was changed elsewhere).
                 self.showFactoryPINReminder = shouldRemind
@@ -1310,32 +1215,9 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                 refreshInviteStatus()
             }
 
-        case .unlock:
-            let deviceID = connectedPeripheral?.identifier
-            let pin = cachedPendingPIN
-            cachedPendingPIN = nil
-            if let deviceID, let pin { cachedPIN = (deviceID, pin) }
-            DispatchQueue.main.async {
-                self.isManagementUnlocked = true
-                self.needsManagementUnlock = false
-            }
-            finishSecurity(.unlocked)
-            logger.log("Management access unlocked on this link", category: "BLE", level: .success)
-            // Refresh what the locked link could not read: the PIN and, if one
-            // is outstanding, whether the invite is still alive (0x0C).
-            beginSecurityRequest(
-                frame: BLESecurityCommand.readPINFrame(),
-                busyState: .loading,
-                request: .readPIN
-            )
-            if inviteToken != nil { refreshInviteStatus() }
-
         case .setPIN:
             let isFactoryPIN = pendingPINIsFactory
             let deviceID = connectedPeripheral?.identifier
-            // The device accepted the new code and 0x04 is a management command,
-            // so this link has authority; remember the value it now expects.
-            if let deviceID, let pin = pendingSetPIN { cachedPIN = (deviceID, pin) }
             pendingSetPIN = nil
             DispatchQueue.main.async {
                 self.showFactoryPINReminder = isFactoryPIN
@@ -1394,8 +1276,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             }
             // Everything the session learned about the code is now wrong: the
             // device reboots with the factory PIN and no bonds.
-            cachedPIN = nil
-            cachedPendingPIN = nil
             pendingSetPIN = nil
             // The firmware reboots after acknowledging; suppress auto-reconnect
             // until the user explicitly connects again.
@@ -1452,7 +1332,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         securityScanner = nil
         pendingSecurityRequest = nil
         pendingPINIsFactory = false
-        cachedPendingPIN = nil
         pendingSetPIN = nil
         DispatchQueue.main.async {
             switch state {
@@ -1884,16 +1763,6 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             connectedPeripheral = nil
             fff2Characteristic = nil
             fff1Characteristic = nil
-        }
-
-        // The firmware binds a 0x0E unlock to the link, so a dropped link always
-        // comes back locked. Keep cachedPIN: it lets the next connection unlock
-        // without asking again. These run on bleQueue, like the ISO check above.
-        if isManagementUnlocked || needsManagementUnlock {
-            DispatchQueue.main.async {
-                self.isManagementUnlocked = false
-                self.needsManagementUnlock = false
-            }
         }
 
         if pendingRenameName != nil {
