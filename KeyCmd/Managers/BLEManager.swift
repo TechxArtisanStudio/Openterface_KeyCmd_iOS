@@ -566,6 +566,13 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         // auto-connect target behind.
         UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: Keys.lastConnectedUUID)
         Self.rememberDeviceUUID(peripheral.identifier)
+        // A link that got this far proved its credential, so a guest
+        // tombstone left by an earlier session has served its purpose: the
+        // user re-paired on purpose. Without this, a phone that was ever
+        // flagged as a guest would stay out of auto-connect for good, even
+        // after the owner hands it a permanent code — and it is re-armed on
+        // the next 0xE7 anyway.
+        allowAutoConnect(for: peripheral.identifier)
 
         let deviceName: String
         if renameRebootIdentifier == peripheral.identifier {
@@ -1956,7 +1963,10 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             // here, keep it discoverable, and let the next connection pair from
             // scratch with whatever code the owner hands out next time.
             guestLinkIdentifier = nil
-            suppressAutoReconnect = true
+            // No suppressAutoReconnect here on purpose: that flag is global,
+            // so raising it would also stop the owner's other units from
+            // reconnecting until something is tapped. The tombstone below is
+            // per-device and already covers this one.
             suppressAutoConnect(for: peripheral.identifier)
             if UserDefaults.standard.string(forKey: Keys.lastConnectedUUID) == peripheral.identifier.uuidString {
                 UserDefaults.standard.removeObject(forKey: Keys.lastConnectedUUID)
