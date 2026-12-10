@@ -1,6 +1,6 @@
 # Documentation Index
 
-Two documents describe the code as it stands today. Everything else in this directory is
+Three documents describe the code as it stands today. Everything else in this directory is
 an archived session record, kept for history and explicitly marked.
 
 Each current doc carries a `Version` / `Last updated` block at the top. If that date is
@@ -14,10 +14,13 @@ older than the module you are changing, verify against the source before trustin
 |---|---|---|
 | [terminal-architecture.md](terminal-architecture.md) | The Terminal mode end to end: `KeyCmd/Services/BleEth` + `KeyCmd/Services/SSH`, `KeyCmd/View/Terminal/`, SwiftTerm integration, libssh2 session settings, key mappings, credential storage, and a list of known gaps | 2026-11-03 |
 | [ble-eth-protocol-spec.md](ble-eth-protocol-spec.md) | The wire protocol the device speaks over GATT: frame format, command codes, checksum, fragmentation/reassembly, connection lifecycle, QueuePipe semantics, and every point where the iOS client deliberately differs from the Android original | 2026-11-03 |
+| [ble-pairing-and-reconnect.md](ble-pairing-and-reconnect.md) | Pairing credentials and what they imply for the app: owner vs guest links, the `guestShareEnded` lifecycle, the `ble_no_auto_connect_uuids` tombstone and why it is per device, `PairingIssue` taxonomy, and the iOS gaps that make all of it necessary | 2026-12-10 |
 
-These two overlap on purpose — the architecture doc is "how the app is put together", the
-protocol doc is "what goes on the wire". Where they disagree, the protocol spec wins on
-frame details and the architecture doc wins on app structure.
+The first two overlap on purpose — the architecture doc is "how the app is put together",
+the protocol doc is "what goes on the wire". Where they disagree, the protocol spec wins on
+frame details and the architecture doc wins on app structure. The third is the odd one out:
+it documents a device-side contract, because the app's reconnect behaviour only makes sense
+in terms of what the firmware will and will not remember.
 
 ---
 
