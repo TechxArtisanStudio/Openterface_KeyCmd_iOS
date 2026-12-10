@@ -550,6 +550,9 @@
 "The device may already be paired with another phone. Go to Settings > Bluetooth, tap the device, and choose \"Forget This Device\"." = "L'appareil est peut-être déjà appairé avec un autre téléphone. Allez dans Réglages > Bluetooth, touchez l'appareil et choisissez « Oublier cet appareil ».";
 "Pairing timed out. Tap the Bluetooth card to try again." = "L'appairage a expiré. Touchez la carte Bluetooth pour réessayer.";
 "Could not start pairing. Move closer to the device and try again." = "Impossible de démarrer l'appairage. Rapprochez-vous de l'appareil et réessayez.";
+"Share ended" = "Partage terminé";
+"Shared access. Device settings belong to the owner." = "Accès partagé. Les réglages de l'appareil appartiennent au propriétaire.";
+"This phone joined with a one-time share code. The device does not remember it, so it has been forgotten here too. Pair again with the next code from the owner." = "Ce téléphone s'est appairé avec un code de partage à usage unique. L'appareil ne le mémorise pas, il a donc été oublié ici aussi. Réappairez-le avec le prochain code fourni par le propriétaire.";
 "This device still uses the factory PIN 666666. Change it to keep others out." = "Cet appareil utilise encore le PIN d'usine 666666. Modifiez-le pour empêcher d'autres connexions.";
 "Change" = "Modifier";
 "Waiting for pairing..." = "Appairage en cours...";

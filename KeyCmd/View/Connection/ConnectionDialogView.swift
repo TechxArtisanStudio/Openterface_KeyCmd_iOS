@@ -48,6 +48,19 @@ struct ConnectionDialogView: View {
                             .padding(.top, 12)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
+                        // A guest link works — the keyboard and mouse do — but
+                        // every management command answers 0xE7. Say so up front
+                        // so a refused rename reads as "by design" and not as a
+                        // broken device.
+                        if bleManager.isGuestAccess {
+                            Label("Shared access. Device settings belong to the owner.", systemImage: "person.badge.key")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 16)
+                                .padding(.top, 4)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
                         if let issue = bleManager.pairingIssue {
                             pairingIssueCard(issue)
                                 .padding(.horizontal, 16)
@@ -183,12 +196,14 @@ struct ConnectionDialogView: View {
 
     private func pairingIssueCard(_ issue: BLEManager.PairingIssue) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
+            Image(systemName: issue == .guestShareEnded
+                  ? "person.crop.circle.badge.xmark"
+                  : "exclamationmark.triangle.fill")
                 .font(.system(size: 15))
-                .foregroundColor(.orange)
+                .foregroundColor(issue == .guestShareEnded ? .secondary : .orange)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Pairing failed")
+                Text(pairingIssueTitle(issue))
                     .font(.system(size: 13, weight: .semibold))
                 Text(pairingIssueHint(issue))
                     .font(.caption)
@@ -205,8 +220,17 @@ struct ConnectionDialogView: View {
             }
         }
         .padding(12)
-        .background(Color.orange.opacity(0.12))
+        .background((issue == .guestShareEnded ? Color.secondary : Color.orange).opacity(0.12))
         .cornerRadius(10)
+    }
+
+    private func pairingIssueTitle(_ issue: BLEManager.PairingIssue) -> LocalizedStringKey {
+        switch issue {
+        case .guestShareEnded:
+            return "Share ended"
+        default:
+            return "Pairing failed"
+        }
     }
 
     private func pairingIssueHint(_ issue: BLEManager.PairingIssue) -> LocalizedStringKey {
@@ -219,6 +243,8 @@ struct ConnectionDialogView: View {
             return "Pairing timed out. Tap the Bluetooth card to try again."
         case .connectionFailed:
             return "Could not start pairing. Move closer to the device and try again."
+        case .guestShareEnded:
+            return "This phone joined with a one-time share code. The device does not remember it, so it has been forgotten here too. Pair again with the next code from the owner."
         }
     }
 

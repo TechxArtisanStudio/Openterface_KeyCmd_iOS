@@ -578,6 +578,9 @@
 "The device may already be paired with another phone. Go to Settings > Bluetooth, tap the device, and choose \"Forget This Device\"." = "设备可能已与其他手机配对。请前往 设置 > 蓝牙，点按该设备并选择“忽略此设备”。";
 "Pairing timed out. Tap the Bluetooth card to try again." = "配对超时。点击蓝牙卡片重试。";
 "Could not start pairing. Move closer to the device and try again." = "无法开始配对。请靠近设备后重试。";
+"Share ended" = "分享已结束";
+"Shared access. Device settings belong to the owner." = "共享访问。设备设置由机主控制。";
+"This phone joined with a one-time share code. The device does not remember it, so it has been forgotten here too. Pair again with the next code from the owner." = "此手机通过一次性分享码加入。设备不会记住它，因此这里也已忘记该设备。请用机主提供的下一个码重新配对。";
 "This device still uses the factory PIN 666666. Change it to keep others out." = "此设备仍在使用出厂配对码 666666。建议修改，防止他人连接。";
 "Change" = "修改";
 "Waiting for pairing..." = "正在配对…";

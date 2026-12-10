@@ -580,6 +580,9 @@
 "The device may already be paired with another phone. Go to Settings > Bluetooth, tap the device, and choose \"Forget This Device\"." = "The device may already be paired with another phone. Go to Settings > Bluetooth, tap the device, and choose \"Forget This Device\".";
 "Pairing timed out. Tap the Bluetooth card to try again." = "Pairing timed out. Tap the Bluetooth card to try again.";
 "Could not start pairing. Move closer to the device and try again." = "Could not start pairing. Move closer to the device and try again.";
+"Share ended" = "Share ended";
+"Shared access. Device settings belong to the owner." = "Shared access. Device settings belong to the owner.";
+"This phone joined with a one-time share code. The device does not remember it, so it has been forgotten here too. Pair again with the next code from the owner." = "This phone joined with a one-time share code. The device does not remember it, so it has been forgotten here too. Pair again with the next code from the owner.";
 "This device still uses the factory PIN 666666. Change it to keep others out." = "This device still uses the factory PIN 666666. Change it to keep others out.";
 "Change" = "Change";
 "Waiting for pairing..." = "Waiting for pairing...";

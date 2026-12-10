@@ -548,6 +548,9 @@
 "The device may already be paired with another phone. Go to Settings > Bluetooth, tap the device, and choose \"Forget This Device\"." = "デバイスは既に別のスマートフォンとペアリングされている可能性があります。設定 > Bluetooth でデバイスをタップし、「このデバイスを削除」を選択してください。";
 "Pairing timed out. Tap the Bluetooth card to try again." = "ペアリングがタイムアウトしました。Bluetooth カードをタップして再試行してください。";
 "Could not start pairing. Move closer to the device and try again." = "ペアリングを開始できませんでした。デバイスに近づいて再試行してください。";
+"Share ended" = "共有が終了しました";
+"Shared access. Device settings belong to the owner." = "共有アクセス。デバイスの設定はオーナーが管理します。";
+"This phone joined with a one-time share code. The device does not remember it, so it has been forgotten here too. Pair again with the next code from the owner." = "このスマートフォンはワンタイム共有コードで参加しました。デバイスはこの端末を記憶しないため、ここでもデバイスを忘れました。オーナーから受け取った新しいコードで再度ペアリングしてください。";
 "This device still uses the factory PIN 666666. Change it to keep others out." = "このデバイスは工場出荷時の PIN 666666 のままです。他の人の接続を防ぐため変更してください。";
 "Change" = "変更";
 "Waiting for pairing..." = "ペアリング中...";

@@ -56,6 +56,11 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         case staleBond
         case timeout
         case connectionFailed
+        /// A guest link dropped. The device never persisted a bond for a phone
+        /// that joined with a one-time share code, so there is nothing to
+        /// reconnect to: the app forgets the device and the next attempt pairs
+        /// from scratch with a new code.
+        case guestShareEnded
     }
 
     enum SecurityFailure: Equatable {
@@ -153,6 +158,12 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published private(set) var inviteToken: String?
     @Published private(set) var inviteTTL: UInt16?
     @Published private(set) var inviteExpiresAt: Date?
+    /// True while the current link is a guest link: the firmware answered a
+    /// management command with 0xE7/0xEA, which happens only for a phone that
+    /// paired with a one-time share code. Drives the "settings are the owner's"
+    /// wording and, more importantly, tells the disconnect handler that this
+    /// device must be forgotten rather than reconnected.
+    @Published private(set) var isGuestAccess = false
 
     // ponytail: mirrors Android's auto-connect checkbox
     var autoConnectEnabled: Bool {
@@ -181,6 +192,16 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private var connectedPeripheral: CBPeripheral?
     private var fff2Characteristic: CBCharacteristic?
     private var fff1Characteristic: CBCharacteristic?
+
+    /// Identifier whose link the firmware classified as a guest (0xE7/0xEA on a
+    /// management command). bleQueue only.
+    private var guestLinkIdentifier: UUID?
+    /// One automatic reconnect after iOS reports that the peer dropped its
+    /// pairing. iOS deletes its stored keys the moment it reports CBError 14, so
+    /// the very next connect performs a fresh SMP; without this the user has to
+    /// tap the device a second time to see the PIN prompt. Cleared once a link
+    /// finalizes, so a genuinely broken device cannot spin.
+    private var bondResetRetryUsed = false
 
     // ponytail: simple exponential backoff, capped at 3 retries (Android uses 1 with 5s delay)
     private var reconnectAttempts: Int = 0
@@ -293,6 +314,14 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private func shouldAutoConnect(to peripheral: CBPeripheral, advertisementName: String?) -> Bool {
         guard autoConnectEnabled else { return false }
 
+        // A device the user only ever reached through a one-time share code:
+        // reconnecting on its own would collide with a bond the device dropped.
+        let tombstoned = Set(UserDefaults.standard.stringArray(forKey: Self.noAutoConnectKey) ?? [])
+        guard !tombstoned.contains(peripheral.identifier.uuidString) else {
+            logger.log("Auto-connect withheld: device was reached with a one-time share code", category: "BLE", level: .debug)
+            return false
+        }
+
         if let uuidString = UserDefaults.standard.string(forKey: Keys.lastConnectedUUID),
            let uuid = UUID(uuidString: uuidString),
            peripheral.identifier == uuid {
@@ -372,6 +401,13 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         suppressAutoReconnect = false
         awaitingResetDisconnect = false
         discardPendingMoves()
+        // A new link may pair with a different code than the one that dropped,
+        // so nothing learned about the old link's authority carries over.
+        guestLinkIdentifier = nil
+        // Every attempt the user starts gets one free retry after iOS throws
+        // away its stored keys; the retry itself passes isReconnecting: true so
+        // it cannot re-arm its own budget.
+        if !isReconnecting { bondResetRetryUsed = false }
         DispatchQueue.main.async {
             self.connectionState = .connecting
             self.isReconnecting = isReconnecting
@@ -380,6 +416,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             self.pairingStatus = nil
             self.devicePIN = nil
             self.isReadingPairingPIN = false
+            self.isGuestAccess = false
             // A pending reminder belongs to the device that reported it. Keep it
             // across reconnects to the same unit, drop it when switching devices.
             if self.reminderDeviceID != peripheral.identifier {
@@ -522,6 +559,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         awaitingPairing = false
         cancelPairingTimeout()
         pairingNotifyRetries = 0
+        bondResetRetryUsed = false
 
         // Persist last connected device for auto-reconnect only after the
         // encrypted link is proven. A failed pairing must not leave a stale
@@ -846,6 +884,15 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     /// Runs on bleQueue.
     private func finishRename(_ state: RenameState) {
+        switch state {
+        case .failure(.managementLocked):
+            noteGuestLink()
+        case .success:
+            // A rename that took effect proves the link carries owner authority.
+            noteOwnerLink()
+        default:
+            break
+        }
         renameResponseTimeout?.cancel()
         renameResponseTimeout = nil
         renameRebootTimeout?.cancel()
@@ -944,6 +991,16 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     /// Runs on bleQueue.
     private func finishECM(_ state: ECMIPState) {
+        switch state {
+        case .failure(.managementLocked):
+            noteGuestLink()
+        case .fetched:
+            // 0x26/0x27 are management commands: a fetch that went through
+            // proves owner authority just as well as a rename does.
+            noteOwnerLink()
+        default:
+            break
+        }
         ecmResponseTimeout?.cancel()
         ecmResponseTimeout = nil
         if var scanner = ecmScanner {
@@ -1323,6 +1380,19 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     /// Runs on bleQueue.
     private func finishSecurity(_ state: SecurityState, background: Bool = false) {
+        // 0xE7/0xEA is the firmware's only "this link is a guest" signal, and a
+        // reply that went through is proof of the opposite. Both decisions are
+        // per-device records, so they are made here, once, for every request.
+        switch state {
+        case .failure(.managementLocked):
+            noteGuestLink()
+        case .ready, .pinSaved, .inviteIssued, .inviteCancelled, .erased:
+            // A reply that went through is proof the link carries owner
+            // authority, so a guest tombstone left by an earlier session goes.
+            noteOwnerLink()
+        default:
+            break
+        }
         securityResponseTimeout?.cancel()
         securityResponseTimeout = nil
         if var scanner = securityScanner {
@@ -1362,6 +1432,60 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         var seen = Set(UserDefaults.standard.stringArray(forKey: Keys.pairedDeviceUUIDs) ?? [])
         seen.remove(identifier.uuidString)
         UserDefaults.standard.set(Array(seen), forKey: Keys.pairedDeviceUUIDs)
+    }
+
+    // MARK: - Guest Links
+
+    /// Devices the app must not reconnect to on its own. A guest link lands
+    /// here: the phone joined with a one-time share code and the device kept no
+    /// bond for it, so a silent reconnect can only dig up a pairing the device
+    /// no longer has. Discoverability is deliberately untouched — the unit still
+    /// shows up in the list, because the fix is to pair again with a new code.
+    private static let noAutoConnectKey = "ble_no_auto_connect_uuids"
+
+    private func suppressAutoConnect(for identifier: UUID) {
+        var set = Set(UserDefaults.standard.stringArray(forKey: Self.noAutoConnectKey) ?? [])
+        guard set.insert(identifier.uuidString).inserted else { return }
+        UserDefaults.standard.set(Array(set), forKey: Self.noAutoConnectKey)
+    }
+
+    private func allowAutoConnect(for identifier: UUID) {
+        var set = Set(UserDefaults.standard.stringArray(forKey: Self.noAutoConnectKey) ?? [])
+        guard set.remove(identifier.uuidString) != nil else { return }
+        UserDefaults.standard.set(Array(set), forKey: Self.noAutoConnectKey)
+    }
+
+    /// The firmware refused a management command with 0xE7 (or 0xEA on the
+    /// BLE-ETH side), which only happens on a link that paired with a one-time
+    /// share code. Runs on bleQueue.
+    private func noteGuestLink() {
+        guard let identifier = connectedPeripheral?.identifier else { return }
+        guard guestLinkIdentifier != identifier else { return }
+        guestLinkIdentifier = identifier
+        logger.log("Link is a guest link (one-time share code)", category: "BLE", level: .warning)
+
+        // The device will not remember this phone past a disconnect, so the app
+        // must not remember the device either. Left in place, the saved target
+        // turns every unplug into a reconnect attempt against a bond the device
+        // no longer holds, and the user never gets back to a pairing prompt.
+        suppressAutoConnect(for: identifier)
+        if UserDefaults.standard.string(forKey: Keys.lastConnectedUUID) == identifier.uuidString {
+            UserDefaults.standard.removeObject(forKey: Keys.lastConnectedUUID)
+            UserDefaults.standard.removeObject(forKey: Keys.lastConnectedName)
+        }
+        clearPairingHistory(identifier)
+        DispatchQueue.main.async { self.isGuestAccess = true }
+    }
+
+    /// A management command went through, so the firmware counts this link as
+    /// the owner's and the guest tombstone has to go — otherwise a phone that
+    /// later pairs with the long-term PIN would never auto-connect again.
+    /// Runs on bleQueue.
+    private func noteOwnerLink() {
+        guard let identifier = connectedPeripheral?.identifier else { return }
+        guestLinkIdentifier = nil
+        allowAutoConnect(for: identifier)
+        DispatchQueue.main.async { self.isGuestAccess = false }
     }
 
     /// Clears this app's pairing records. Keeps `knownDeviceUUIDs` so a
@@ -1812,6 +1936,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             if issue == .staleBond {
                 // Device-side bond erase also restores the factory PIN.
                 clearPairingHistory(peripheral.identifier)
+                if scheduleBondResetRetry(peripheral) { return }
             }
             logger.log("Pairing link dropped before encryption: \(issue)", category: "BLE", level: .error)
             DispatchQueue.main.async {
@@ -1824,12 +1949,41 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             return
         }
 
+        if guestLinkIdentifier == peripheral.identifier {
+            // A guest link just ended. The device never stored a bond for a
+            // phone that joined with a one-time share code, so there is nothing
+            // to reconnect to and the code itself is spent: forget the device
+            // here, keep it discoverable, and let the next connection pair from
+            // scratch with whatever code the owner hands out next time.
+            guestLinkIdentifier = nil
+            suppressAutoReconnect = true
+            suppressAutoConnect(for: peripheral.identifier)
+            if UserDefaults.standard.string(forKey: Keys.lastConnectedUUID) == peripheral.identifier.uuidString {
+                UserDefaults.standard.removeObject(forKey: Keys.lastConnectedUUID)
+                UserDefaults.standard.removeObject(forKey: Keys.lastConnectedName)
+            }
+            clearPairingHistory(peripheral.identifier)
+            logger.log("Guest link dropped; forgetting the device", category: "BLE", level: .warning)
+            DispatchQueue.main.async {
+                self.isGuestAccess = false
+                self.currentRSSI = nil
+                self.lastConnectedDeviceName = nil
+                self.connectedDevices.remove(peripheral.identifier)
+                self.connectionState = .disconnected
+                self.isReconnecting = false
+                self.isWaitingForPairing = false
+                self.pairingIssue = .guestShareEnded
+            }
+            return
+        }
+
         if let error, isPairingRelatedError(error) {
             // Encryption failed outside the pairing window (e.g. stale bond on an
             // already-connected link). iOS has no unbond API, so stop retrying.
             if isPeerRemovedPairingInformation(error) {
                 // Device-side bond erase also restores the factory PIN.
                 clearPairingHistory(peripheral.identifier)
+                if scheduleBondResetRetry(peripheral) { return }
             }
             suppressAutoReconnect = true
             logger.log("Pairing-related disconnect: suppressing auto-reconnect", category: "BLE", level: .warning)
@@ -1914,6 +2068,36 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         reconnectWorkItem = nil
         DispatchQueue.main.async { self.isReconnecting = false }
         reconnectAttempts = 0
+    }
+
+    /// Reconnect once after iOS reports that the peer dropped its pairing (or
+    /// when the link cannot be encrypted any more). iOS deletes its stored keys
+    /// the moment it reports CBError 14, so the next connection runs a fresh SMP
+    /// and shows the PIN prompt — the "tap the device a second time" dead end
+    /// disappears. Runs on bleQueue; returns whether a retry was armed.
+    private func scheduleBondResetRetry(_ peripheral: CBPeripheral) -> Bool {
+        guard !bondResetRetryUsed else {
+            logger.log("Bond already reset this attempt; not retrying again", category: "BLE", level: .warning)
+            return false
+        }
+        bondResetRetryUsed = true
+        logger.log("Peer dropped its pairing: reconnecting once to pair from scratch", category: "BLE", level: .warning)
+        DispatchQueue.main.async {
+            self.connectedDevices.remove(peripheral.identifier)
+            self.isWaitingForPairing = false
+            self.isReconnecting = true
+            self.connectionState = .connecting
+            self.pairingIssue = nil
+        }
+        bleQueue.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self else { return }
+            // The user may have picked a different device while we waited.
+            if let current = self.connectedPeripheral, current.identifier != peripheral.identifier {
+                return
+            }
+            self.beginConnecting(to: peripheral, isReconnecting: true)
+        }
+        return true
     }
 
     // MARK: - Connection Timeout

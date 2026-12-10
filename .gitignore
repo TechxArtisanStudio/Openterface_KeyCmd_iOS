@@ -6,3 +6,4 @@ KeyCmd.xcodeproj/project.xcworkspace/xcuserdata/*
 build/*
 .worktrees/
 /.offline-packages/
+.workbuddy-ai/
