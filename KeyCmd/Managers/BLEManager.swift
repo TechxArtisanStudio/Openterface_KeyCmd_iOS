@@ -6,6 +6,33 @@ import CoreBluetooth
 import Combine
 import SwiftUI
 
+/// Openterface KM GATT UUID family. Current firmware exposes the shared 128-bit
+/// family; the legacy 16-bit rawpass service (FFF0/FFF1/FFF2) stays accepted
+/// as a fallback for pre-migration firmware.
+enum BLEUuids {
+    static let service = CBUUID(string: "00000001-E3EC-4C1B-96B1-29195B8D5096")
+    static let notify = CBUUID(string: "00000002-E3EC-4C1B-96B1-29195B8D5096")
+    static let write = CBUUID(string: "00000003-E3EC-4C1B-96B1-29195B8D5096")
+    static let legacyService = CBUUID(string: "FFF0")
+    static let legacyNotify = CBUUID(string: "FFF1")
+    static let legacyWrite = CBUUID(string: "FFF2")
+
+    static let serviceUUIDs: [CBUUID] = [service, legacyService]
+    static let characteristicUUIDs: [CBUUID] = [notify, write, legacyNotify, legacyWrite]
+
+    static func isOurService(_ uuid: CBUUID) -> Bool {
+        serviceUUIDs.contains(uuid)
+    }
+
+    static func isNotify(_ uuid: CBUUID) -> Bool {
+        uuid == notify || uuid == legacyNotify
+    }
+
+    static func isWrite(_ uuid: CBUUID) -> Bool {
+        uuid == write || uuid == legacyWrite
+    }
+}
+
 final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     // MARK: - Connection State
@@ -371,16 +398,17 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         UserDefaults.standard.set(Array(known), forKey: Keys.knownDeviceUUIDs)
     }
 
-    /// Primary service, advertised before the runtime name. Unlike the name it
-    /// survives renames, so it identifies our devices whatever they are called.
-    static let serviceUUID = CBUUID(string: "FFF0")
+    /// Primary service (128-bit family), advertised before the runtime name.
+    /// Unlike the name it survives renames, so it identifies our devices
+    /// whatever they are called; legacy FFF0 is still recognised.
+    static let serviceUUID = BLEUuids.service
 
     static func isDiscoverableDevice(
         name: String?,
         identifier: UUID,
         advertisedServices: [CBUUID] = []
     ) -> Bool {
-        if advertisedServices.contains(serviceUUID) { return true }
+        if advertisedServices.contains(where: BLEUuids.isOurService) { return true }
         // Older firmware may omit the service UUID from the advertisement.
         let deviceName = (name ?? "").lowercased()
         let hasKnownPrefix = !deviceName.isEmpty &&
@@ -535,8 +563,8 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         reconnectAttempts = 0
         reconnectWorkItem?.cancel()
         reconnectWorkItem = nil
-        logger.log("Starting service discovery (FFF0 only)...", category: "BLE")
-        peripheral.discoverServices([Self.serviceUUID])
+        logger.log("Starting service discovery (128-bit family, legacy FFF0 fallback)...", category: "BLE")
+        peripheral.discoverServices(BLEUuids.serviceUUIDs)
 
         // Note: iOS CoreBluetooth handles MTU negotiation automatically (unlike Android).
         // We use 128-byte chunks in sendRawData() which is safe for any MTU size.
@@ -714,7 +742,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         logger.log("Discovered \(services.count) services", category: "BLE")
         for service in services {
             logger.log("Service UUID: \(service.uuid)", category: "BLE")
-            peripheral.discoverCharacteristics([CBUUID(string: "FFF1"), CBUUID(string: "FFF2")], for: service)
+            peripheral.discoverCharacteristics(BLEUuids.characteristicUUIDs, for: service)
         }
     }
 
@@ -732,14 +760,14 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         logger.log("Characteristics for service \(service.uuid) (\(characteristics.count) found):", category: "BLE")
         for characteristic in characteristics {
             logger.log("Characteristic UUID: \(characteristic.uuid) properties=\(characteristic.properties.rawValue)", category: "BLE")
-            if characteristic.uuid == CBUUID(string: "FFF2") {
+            if BLEUuids.isWrite(characteristic.uuid) {
                 fff2Characteristic = characteristic
-                logger.log("FFF2 characteristic found!", category: "BLE", level: .success)
+                logger.log("\(characteristic.uuid) write characteristic found!", category: "BLE", level: .success)
             }
-            if characteristic.uuid == CBUUID(string: "FFF1") {
+            if BLEUuids.isNotify(characteristic.uuid) {
                 let isFirstDiscovery = fff1Characteristic == nil
                 fff1Characteristic = characteristic
-                logger.log("FFF1 characteristic found!", category: "BLE", level: .success)
+                logger.log("\(characteristic.uuid) notify characteristic found!", category: "BLE", level: .success)
                 guard isFirstDiscovery else { continue }
                 // Enabling notifications writes a protected CCCD on firmware
                 // >= 2026-11: iOS takes over and shows the pairing PIN prompt.
@@ -747,9 +775,9 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                 if characteristic.properties.contains(.notify) {
                     DispatchQueue.main.async { self.isWaitingForPairing = true }
                     peripheral.setNotifyValue(true, for: characteristic)
-                    logger.log("FFF1 notifications enabling (pairing gate)...", category: "BLE", level: .success)
+                    logger.log("\(characteristic.uuid) notifications enabling (pairing gate)...", category: "BLE", level: .success)
                 } else {
-                    logger.log("FFF1 does NOT support notify", category: "BLE", level: .warning)
+                    logger.log("\(characteristic.uuid) does NOT support notify", category: "BLE", level: .warning)
                     if awaitingPairing { handlePairingFailure(issue: .connectionFailed) }
                 }
             }
@@ -1549,12 +1577,12 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         }
 
         guard let fff2Characteristic = fff2Characteristic else {
-            logger.log("FFF2 characteristic not found", category: "BLE", level: .error)
+            logger.log("Write characteristic not found", category: "BLE", level: .error)
             return
         }
 
         guard fff2Characteristic.properties.contains(.writeWithoutResponse) else {
-            logger.log("FFF2 characteristic does not support writing", category: "BLE", level: .error)
+            logger.log("Write characteristic does not support writing", category: "BLE", level: .error)
             return
         }
 
@@ -1670,7 +1698,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         }
 
         guard let fff2Characteristic = fff2Characteristic else {
-            logger.log("FFF2 characteristic not found", category: "BLE", level: .error)
+            logger.log("Write characteristic not found", category: "BLE", level: .error)
             return
         }
 
@@ -1760,8 +1788,8 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
         guard let data = characteristic.value else { return }
 
-        if characteristic.uuid == CBUUID(string: "FFF1") {
-            logger.log("FFF1 notification: \(data.count) bytes", category: "BLE")
+        if BLEUuids.isNotify(characteristic.uuid) {
+            logger.log("\(characteristic.uuid) notification: \(data.count) bytes", category: "BLE")
             if var scanner = renameScanner {
                 let result = scanner.feed(data)
                 renameScanner = scanner
@@ -1798,11 +1826,11 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             // If iOS has just paired (or dropped a stale bond and re-paired), the
             // pending CCCD write still completes with 0x0F and is never retried
             // by the system. Re-subscribe once the security procedure settled.
-            if characteristic.uuid == CBUUID(string: "FFF1"),
+            if BLEUuids.isNotify(characteristic.uuid),
                isInsufficientEncryption(error),
                pairingNotifyRetries < 1 {
                 pairingNotifyRetries += 1
-                logger.log("Link not encrypted yet; retrying FFF1 subscription (\(pairingNotifyRetries)/1)", category: "BLE", level: .warning)
+                logger.log("Link not encrypted yet; retrying notify subscription (\(pairingNotifyRetries)/1)", category: "BLE", level: .warning)
                 bleQueue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                     guard let self, self.awaitingPairing,
                           let fff1 = self.fff1Characteristic else { return }
@@ -1816,7 +1844,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         }
         logger.log("Notification state for \(characteristic.uuid): \(characteristic.isNotifying ? "enabled" : "disabled")", category: "BLE", level: .success)
 
-        guard characteristic.uuid == CBUUID(string: "FFF1") else { return }
+        guard BLEUuids.isNotify(characteristic.uuid) else { return }
         if characteristic.isNotifying {
             finalizeConnection(peripheral)
         } else if awaitingPairing {

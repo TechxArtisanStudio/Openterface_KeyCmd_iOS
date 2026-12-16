@@ -294,6 +294,26 @@ final class BLEManagerTests: XCTestCase {
             name: "MyDevice", identifier: stranger, advertisedServices: [foreignService]))
     }
 
+    /// New firmware advertises the shared 128-bit service; legacy FFF0 units stay
+    /// discoverable during the compatibility window.
+    func testDiscoverableByBothUuidFamilies() {
+        UserDefaults.standard.removeObject(forKey: knownUUIDsKey)
+        UserDefaults.standard.removeObject(forKey: lastUUIDKey)
+        let stranger = UUID()
+        let legacy = CBUUID(string: "FFF0")
+        let newService = CBUUID(string: "00000001-E3EC-4C1B-96B1-29195B8D5096")
+
+        XCTAssertTrue(BLEManager.isDiscoverableDevice(
+            name: "MyDevice", identifier: stranger, advertisedServices: [newService]))
+        XCTAssertTrue(BLEManager.isDiscoverableDevice(
+            name: "MyDevice", identifier: stranger, advertisedServices: [legacy]))
+        XCTAssertEqual(BLEManager.serviceUUID, newService)
+        XCTAssertTrue(BLEUuids.isNotify(CBUUID(string: "00000002-E3EC-4C1B-96B1-29195B8D5096")))
+        XCTAssertTrue(BLEUuids.isNotify(CBUUID(string: "FFF1")))
+        XCTAssertTrue(BLEUuids.isWrite(CBUUID(string: "00000003-E3EC-4C1B-96B1-29195B8D5096")))
+        XCTAssertTrue(BLEUuids.isWrite(CBUUID(string: "FFF2")))
+    }
+
     func testDiscoverableByKnownUUIDAfterRename() {
         UserDefaults.standard.removeObject(forKey: knownUUIDsKey)
         UserDefaults.standard.removeObject(forKey: lastUUIDKey)
