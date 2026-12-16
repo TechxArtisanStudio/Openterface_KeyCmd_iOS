@@ -221,21 +221,24 @@ struct ContentView: View {
     }
     
     // MARK: - Main Content View
-    private var topSafeAreaInset: CGFloat {
-        #if os(iOS)
-        guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let window = windowScene.windows.first else { return 0 }
-        return window.safeAreaInsets.top
-        #else
-        return 0
-        #endif
-    }
 
-    private var mainContentView: some View {
+    /// `topInset` must come from the enclosing `GeometryReader`, never from
+    /// `UIWindow.safeAreaInsets`.
+    ///
+    /// Reading the window's inset while SwiftUI is evaluating `body` makes UIKit
+    /// walk `_sceneSafeAreaInsetsIncludingStatusBar` → `_prefersStatusBarHiddenInWindow`
+    /// → the hosting controller's `childForStatusBarHidden`, which asks SwiftUI for
+    /// the `statusBarHidden` preference and therefore forces a *re-entrant* graph
+    /// update. That update evaluates `body` again, which reads the inset again:
+    /// the recursion never terminates and eats the 1 MB main-thread stack until it
+    /// faults in `___chkstk_darwin` ("Thread stack size exceeded"). iOS 27 made that
+    /// UIKit path unconditional, which is why a build that used to survive now dies
+    /// on the first layout.
+    private func mainContentView(topInset: CGFloat) -> some View {
         VStack(spacing: 0) {
             // Top bar: positioned below Dynamic Island
             topBar
-                .padding(.top, max(0, topSafeAreaInset - 24))
+                .padding(.top, max(0, topInset - 24))
 
             if bleManager.showFactoryPINReminder,
                factoryPINReminderEnabled,
@@ -993,7 +996,7 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                mainContentView
+                mainContentView(topInset: geometry.safeAreaInsets.top)
                     .zIndex(0)
                 if sidebarVisible {
                     Color.black.opacity(0.25)
