@@ -501,7 +501,6 @@ class KeyboardManager: ObservableObject {
     /// Must be called from a **background** thread. Uses no asyncAfter so the
     /// caller can safely sequence the next key immediately after this returns.
     func sendKeyPressSynchronous(_ key: String) {
-        var deadKeyNeedsSpace = false
         // Press — run on main thread
         DispatchQueue.main.sync {
             logger.log("Key pressed: \(key)", category: "Keyboard")
@@ -522,14 +521,14 @@ class KeyboardManager: ObservableObject {
             if let ch = singleChar, !isLetter {
                 // Single symbols must resolve through the layout's stroke table
                 // first: it carries the shift/AltGr layer ("!" = Shift+1, "@" =
-                // AltGr+Q on DE) and knows dead keys. Looking up hidUsageID first
-                // returned the bare key with no shift flag, so macro text sent
-                // "1" instead of "!".
+                // AltGr+Q on DE). Looking up hidUsageID first returned the bare
+                // key with no shift flag, so macro text sent "1" instead of "!".
+                // Macro symbols are sent as the plain key: no dead-key commit
+                // (a following Space would type an extra Space for "^").
                 let table = KeyboardTranslationTable(layout: KeyboardLayoutManager.shared.currentLayout)
                 if let stroke = table.symbolStroke(forCharacter: ch, asciiFallback: { Keymod.hidCode(for: $0) }) {
                     hid = stroke.hidUsageID
                     strokeModifiers = stroke.modifiers
-                    deadKeyNeedsSpace = stroke.isDeadKey
                 }
             } else {
                 hid = hidUsageID(forKey: keyAlias)
@@ -559,17 +558,6 @@ class KeyboardManager: ObservableObject {
         // closing tag) will send the final all-zeros cleanup report.
         DispatchQueue.main.sync {
             sendKeyboardData(modifier: 0x00, keyCodes: [0, 0, 0, 0, 0, 0])
-        }
-        if deadKeyNeedsSpace {
-            // A dead key alone produces no character; commit it with Space, the
-            // same way sendASCIICharInline does.
-            DispatchQueue.main.sync {
-                sendKeyboardData(modifier: 0x00, keyCodes: [HIDUsageID.keyboardSpace.rawValue, 0, 0, 0, 0, 0])
-            }
-            usleep(50_000)
-            DispatchQueue.main.sync {
-                sendKeyboardData(modifier: 0x00, keyCodes: [0, 0, 0, 0, 0, 0])
-            }
         }
     }
 

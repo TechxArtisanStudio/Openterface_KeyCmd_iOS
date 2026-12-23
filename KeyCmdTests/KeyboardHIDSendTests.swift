@@ -235,9 +235,10 @@ final class KeyboardHIDSendTests: XCTestCase {
         XCTAssertEqual(lastPressReport?.keyCodes[0], 0x14)
     }
 
-    func testMacroDeadKeyCommitsWithSpace() {
-        // German Windows: "^" is a dead key, so a literal caret needs the
-        // dead key followed by Space.
+    func testMacroCaretIsSentAsPlainKeyWithoutSpaceCommit() {
+        // German Windows labels "^" as a dead key in the layout table, but a
+        // macro symbol must be sent as the plain key only: appending Space
+        // would send an extra Space / not what the macro text asked for.
         let originalTargetOS = AISettings.shared.targetOS
         AISettings.shared.targetOS = .windows
         defer {
@@ -249,10 +250,13 @@ final class KeyboardHIDSendTests: XCTestCase {
         sendSynchronously("^")
 
         let presses = capturedReports.filter { $0.keyCodes.contains { $0 != 0 } }
-        XCTAssertEqual(presses.count, 2, "dead key must be followed by Space")
+        XCTAssertEqual(presses.count, 1, "macro '^' must send one key press, no Space commit")
         XCTAssertEqual(presses.first?.keyCodes[0], 0x35)
         XCTAssertEqual(presses.first?.modifier, 0)
-        XCTAssertEqual(lastPressReport?.keyCodes[0], 0x2C, "Space commits the dead key")
+        XCTAssertFalse(
+            capturedReports.contains { $0.keyCodes[0] == 0x2C },
+            "no Space must follow the caret"
+        )
     }
 
     func testMacroUppercaseLetterStillSendsShift() {
