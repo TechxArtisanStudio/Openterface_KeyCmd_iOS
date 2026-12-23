@@ -133,4 +133,27 @@ struct KeyboardTranslationTable {
     func stroke(forCharacter char: Character) -> KeyStroke? {
         return charToStroke[char]
     }
+
+    /// Resolve a single symbol (non-letter character) into the key + modifier
+    /// layer needed to type it. Uses the layout's stroke table first, so
+    /// shifted symbols ("!" = Shift+1) and AltGr layers ("@" on German) keep
+    /// their modifier. Characters the layout does not describe fall back to the
+    /// ASCII table, which reports its own shift flag.
+    func symbolStroke(
+        forCharacter char: Character,
+        asciiFallback: (Character) -> (code: Int32, needsShift: Bool)
+    ) -> KeyStroke? {
+        if let stroke = stroke(forCharacter: char) {
+            return stroke
+        }
+        let result = asciiFallback(char)
+        guard let code = UInt8(exactly: result.code), let hid = HIDUsageID(rawValue: code) else {
+            return nil
+        }
+        return KeyStroke(
+            hidUsageID: hid,
+            modifiers: result.needsShift ? KMod.shift.rawValue : 0,
+            isDeadKey: false
+        )
+    }
 }

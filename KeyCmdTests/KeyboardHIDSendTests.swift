@@ -161,6 +161,115 @@ final class KeyboardHIDSendTests: XCTestCase {
         XCTAssertEqual(lastPressReport?.modifier, KMod.rAlt.rawValue)
     }
 
+    // MARK: - Synchronous single-character macro path
+
+    /// sendKeyPressSynchronous hops to the main queue, so call it from a
+    /// background thread while the test pumps the main run loop.
+    private func sendSynchronously(_ key: String) {
+        let done = expectation(description: "sendKeyPressSynchronous(\(key))")
+        DispatchQueue.global(qos: .userInitiated).async {
+            self.keyboardManager.sendKeyPressSynchronous(key)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 2.0)
+    }
+
+    func testMacroExclamationSendsShiftAndOne() {
+        let originalTargetOS = AISettings.shared.targetOS
+        AISettings.shared.targetOS = .windows
+        defer {
+            AISettings.shared.targetOS = originalTargetOS
+            KeyboardLayoutManager.shared.clearCache()
+        }
+        KeyboardLayoutManager.shared.currentKeyboardLocale = .us
+
+        sendSynchronously("!")
+
+        let press = lastPressReport
+        XCTAssertEqual(press?.modifier, KMod.shift.rawValue, "'!' must set the Shift modifier")
+        XCTAssertEqual(press?.keyCodes[0], 0x1E, "'!' must use the physical 1 key")
+        XCTAssertEqual(lastReport?.modifier, 0)
+        XCTAssertEqual(lastReport?.keyCodes, [0, 0, 0, 0, 0, 0])
+    }
+
+    func testMacroShiftedSymbolsKeepTheirShiftLayer() {
+        let originalTargetOS = AISettings.shared.targetOS
+        AISettings.shared.targetOS = .windows
+        defer {
+            AISettings.shared.targetOS = originalTargetOS
+            KeyboardLayoutManager.shared.clearCache()
+        }
+        KeyboardLayoutManager.shared.currentKeyboardLocale = .us
+
+        for symbol in "!@#$%^&*()_+{}|:\"<>?~" {
+            capturedReports.removeAll()
+            sendSynchronously(String(symbol))
+
+            let press = lastPressReport
+            XCTAssertEqual(
+                press?.modifier,
+                KMod.shift.rawValue,
+                "'\(symbol)' must set only the Shift modifier"
+            )
+            XCTAssertEqual(
+                press?.keyCodes[0],
+                UInt8(Keymod.hidCode(for: symbol).code),
+                "'\(symbol)' must use its unshifted physical key"
+            )
+        }
+    }
+
+    func testMacroLayoutSpecificSymbolUsesAltGrLayer() {
+        // German Windows: "@" lives on AltGr+Q, not Shift+2.
+        let originalTargetOS = AISettings.shared.targetOS
+        AISettings.shared.targetOS = .windows
+        defer {
+            AISettings.shared.targetOS = originalTargetOS
+            KeyboardLayoutManager.shared.clearCache()
+        }
+        KeyboardLayoutManager.shared.currentKeyboardLocale = .de
+
+        sendSynchronously("@")
+
+        XCTAssertEqual(lastPressReport?.modifier, KMod.rAlt.rawValue)
+        XCTAssertEqual(lastPressReport?.keyCodes[0], 0x14)
+    }
+
+    func testMacroDeadKeyCommitsWithSpace() {
+        // German Windows: "^" is a dead key, so a literal caret needs the
+        // dead key followed by Space.
+        let originalTargetOS = AISettings.shared.targetOS
+        AISettings.shared.targetOS = .windows
+        defer {
+            AISettings.shared.targetOS = originalTargetOS
+            KeyboardLayoutManager.shared.clearCache()
+        }
+        KeyboardLayoutManager.shared.currentKeyboardLocale = .de
+
+        sendSynchronously("^")
+
+        let presses = capturedReports.filter { $0.keyCodes.contains { $0 != 0 } }
+        XCTAssertEqual(presses.count, 2, "dead key must be followed by Space")
+        XCTAssertEqual(presses.first?.keyCodes[0], 0x35)
+        XCTAssertEqual(presses.first?.modifier, 0)
+        XCTAssertEqual(lastPressReport?.keyCodes[0], 0x2C, "Space commits the dead key")
+    }
+
+    func testMacroUppercaseLetterStillSendsShift() {
+        let originalTargetOS = AISettings.shared.targetOS
+        AISettings.shared.targetOS = .windows
+        defer {
+            AISettings.shared.targetOS = originalTargetOS
+            KeyboardLayoutManager.shared.clearCache()
+        }
+        KeyboardLayoutManager.shared.currentKeyboardLocale = .us
+
+        sendSynchronously("A")
+
+        XCTAssertEqual(lastPressReport?.modifier, KMod.shift.rawValue)
+        XCTAssertEqual(lastPressReport?.keyCodes[0], 0x04)
+    }
+
     // MARK: - Layout data
 
     func testLayoutsLoadFromAppBundleWithoutTestOverride() throws {
