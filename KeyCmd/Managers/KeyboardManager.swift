@@ -508,33 +508,46 @@ class KeyboardManager: ObservableObject {
             if modifierMask(for: key) != nil { handleModifierToggle(key); return }
             if key == "Caps" { capsLockActive.toggle(); sendCapsLockState(); return }
             let keyAlias = mapKeyAlias(key)
+            let singleChar: Character? = keyAlias.count == 1 ? keyAlias.first : nil
+            let isLetter = singleChar?.isLetter ?? false
 
             // The active layout is authoritative: it decides which physical key a
             // name refers to, so QWERTZ/AZERTY/JIS need no string remapping.
-            var hid = hidUsageID(forKey: keyAlias)
-            var needsShift = false
-            if hid == nil, keyAlias.count == 1, let ch = keyAlias.first, !ch.isLetter {
-                // Symbols the layout does not name fall back to the ASCII table,
-                // which also reports whether the character needs Shift ("@", "#").
-                let result = Keymod.hidCode(for: ch)
-                if let code = UInt8(exactly: result.code) {
-                    hid = HIDUsageID(rawValue: code)
-                    needsShift = result.needsShift
+            var hid: HIDUsageID?
+            // Modifier bits contributed by the character itself (Shift for "!",
+            // AltGr for "@" on German layouts), separate from latched modifiers.
+            var strokeModifiers: UInt8 = 0
+
+            if let ch = singleChar, !isLetter {
+                // Single symbols must resolve through the layout's stroke table
+                // first: it carries the shift/AltGr layer ("!" = Shift+1, "@" =
+                // AltGr+Q on DE). Looking up hidUsageID first returned the bare
+                // key with no shift flag, so macro text sent "1" instead of "!".
+                // Macro symbols are sent as the plain key: no dead-key commit
+                // (a following Space would type an extra Space for "^").
+                let table = KeyboardTranslationTable(layout: KeyboardLayoutManager.shared.currentLayout)
+                if let stroke = table.symbolStroke(forCharacter: ch, asciiFallback: { Keymod.hidCode(for: $0) }) {
+                    hid = stroke.hidUsageID
+                    strokeModifiers = stroke.modifiers
                 }
+            } else {
+                hid = hidUsageID(forKey: keyAlias)
             }
             guard let hid else { return }
 
             // Shift is derived per key and OR'd into this report only: uppercase
-            // letters need it unless Caps Lock already provides it, ASCII symbols
-            // carry their own flag. Deliberately not written back to keyboardState,
-            // so an explicit <SHIFT> tag stays latched across the tokens it wraps.
+            // letters need it unless Caps Lock already provides it; symbols carry
+            // their layer in strokeModifiers. Deliberately not written back to
+            // keyboardState, so an explicit <SHIFT> tag stays latched across the
+            // tokens it wraps.
             let wantShift: Bool
-            if keyAlias.count == 1, let ch = keyAlias.first, ch.isLetter {
+            if let ch = singleChar, ch.isLetter {
                 wantShift = ch.isUppercase != capsLockActive
             } else {
-                wantShift = needsShift
+                wantShift = (strokeModifiers & KMod.shift.rawValue) != 0
             }
-            let modByte = keyboardState.modifierByte | (wantShift ? KMod.shift.rawValue : 0)
+            let extraModifiers = strokeModifiers & ~KMod.shift.rawValue
+            let modByte = keyboardState.modifierByte | extraModifiers | (wantShift ? KMod.shift.rawValue : 0)
 
             sendKeyboardData(modifier: modByte, keyCodes: [hid.rawValue, 0, 0, 0, 0, 0])
         }
