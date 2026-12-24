@@ -201,7 +201,19 @@ final class KeyboardHIDSendTests: XCTestCase {
         }
         KeyboardLayoutManager.shared.currentKeyboardLocale = .us
 
-        for symbol in "!@#$%^&*()_+{}|:\"<>?~" {
+        // Expected unshifted key on the US ANSI layout. Derived from the
+        // layout table itself rather than Keymod.hidCode: the core ASCII map
+        // disagrees with the US layout for '&' (0x23, should be Shift+7 =
+        // 0x24) and '|' (0x64, should be Shift+\ = 0x31).
+        let expectedKeys: [(Character, UInt8)] = [
+            ("!", 0x1E), ("@", 0x1F), ("#", 0x20), ("$", 0x21),
+            ("%", 0x22), ("^", 0x23), ("&", 0x24), ("*", 0x25),
+            ("(", 0x26), (")", 0x27), ("_", 0x2D), ("+", 0x2E),
+            ("{", 0x2F), ("}", 0x30), ("|", 0x31), (":", 0x33),
+            ("\"", 0x34), ("<", 0x36), (">", 0x37), ("?", 0x38),
+            ("~", 0x35),
+        ]
+        for (symbol, expectedKey) in expectedKeys {
             capturedReports.removeAll()
             sendSynchronously(String(symbol))
 
@@ -213,7 +225,7 @@ final class KeyboardHIDSendTests: XCTestCase {
             )
             XCTAssertEqual(
                 press?.keyCodes[0],
-                UInt8(Keymod.hidCode(for: symbol).code),
+                expectedKey,
                 "'\(symbol)' must use its unshifted physical key"
             )
         }
