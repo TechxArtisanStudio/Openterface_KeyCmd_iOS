@@ -12,6 +12,7 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @ObservedObject var bleManager: BLEManager
     @Environment(\.presentationMode) var presentationMode
     
     @State private var tempAPIKey = ""
@@ -39,7 +40,7 @@ struct SettingsView: View {
                 } else {
                     Form {
                         if selectedSettingsTab == "general" {
-                            GeneralSettingsView()
+                            GeneralSettingsView(bleManager: bleManager)
                         } else if selectedSettingsTab == "ai_settings" {
                             AISettingsView(
                                 tempAPIKey: $tempAPIKey,
@@ -64,6 +65,6 @@ struct SettingsView: View {
 
 struct SettingsView_Previews: PreviewProvider {
     static var previews: some View {
-        SettingsView()
+        SettingsView(bleManager: BLEManager())
     }
 }
