@@ -288,6 +288,25 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     /// Raw data publish/subscribe for BLE-Eth transport (bypasses HID parsing).
     let rawDataSubject = PassthroughSubject<Data, Never>()
 
+    // MARK: - OTA channel state (bleQueue only; gate mirrored in OtaBusy)
+
+    /// True while a firmware update owns the link. HID / BLE-Eth writes are
+    /// gated by `OtaBusy.shared`, this flag routes FFF1 notifications to the
+    /// OTA reply scanner and suppresses the normal auto-reconnect path.
+    private var otaGate = false
+    /// True once APPLY was acknowledged: the device is about to reset.
+    private var otaExpectReboot = false
+    /// The peripheral that owns the OTA session (kept across the reset).
+    private var otaPeripheral: CBPeripheral?
+    private var otaScanner = Ch9329OtaReplyScanner()
+    private var otaPendingReply: OtaPendingReply?
+    private var otaPendingData: [OtaPendingDataFrame] = []
+    private var otaReconnectCompletion: ((Result<Void, OtaFailure>) -> Void)?
+    private var otaReconnectTimeout: DispatchWorkItem?
+    private var otaReconnectRetry: DispatchWorkItem?
+    /// Mirrors `otaGate` for the SwiftUI layer (always updated on main).
+    @Published private(set) var isOtaActive: Bool = false
+
     var showPopupBinding: Binding<Bool>?
 
     // MARK: - Init
@@ -632,6 +651,12 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         if pendingFactoryReminderCheck {
             fetchSecurityStatus()
         }
+
+        // OTA reconnect after the device reset: the link is encrypted and the
+        // notify subscription is live, so the waiting reconnect can resume.
+        if otaReconnectCompletion != nil, peripheral === otaPeripheral {
+            finishOtaReconnect(.success(()))
+        }
     }
 
     private func startPairingTimeout() {
@@ -714,6 +739,28 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        if otaReconnectCompletion != nil, otaPeripheral?.identifier == peripheral.identifier {
+            // Device still rebooting: keep the OTA reconnect waiter alive and
+            // retry the connection after a short pause.
+            cancelConnectionTimeout()
+            awaitingPairing = false
+            cancelPairingTimeout()
+            pendingConnectionStartedAt = nil
+            if connectedPeripheral?.identifier == peripheral.identifier {
+                connectedPeripheral = nil
+                fff1Characteristic = nil
+                fff2Characteristic = nil
+            }
+            logger.log("OTA reconnect connect attempt failed; retrying", category: "OTA", level: .warning)
+            otaReconnectRetry?.cancel()
+            let retry = DispatchWorkItem { [weak self] in
+                guard let self, self.otaReconnectCompletion != nil else { return }
+                self.otaAttemptReconnect()
+            }
+            otaReconnectRetry = retry
+            bleQueue.asyncAfter(deadline: .now() + 0.5, execute: retry)
+            return
+        }
         cancelConnectionTimeout()
         awaitingPairing = false
         cancelPairingTimeout()
@@ -1549,6 +1596,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     func sendData(to peripheral: CBPeripheral, data: Data, characteristic: CBCharacteristic) {
+        guard !OtaBusy.shared.isActive else { return }
         guard characteristic.properties.contains(.write) else {
             logger.log("Characteristic does not support writing", category: "BLE", level: .error)
             return
@@ -1564,6 +1612,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     /// flushed first so the host applies it before the event; if the link is
     /// still busy, the stale movement is dropped instead of delaying the event.
     func sendTouchData(data: Data) {
+        guard !OtaBusy.shared.isActive else { return }
         guard connectionState == .connected,
               let connectedPeripheral = connectedPeripheral else {
             // ponytail: one-time warning — only if user hasn't dismissed it before
@@ -1600,6 +1649,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     /// Deltas are not clamped: they are coalesced while the link is busy and
     /// split into ±127 CH9329 steps, so fast swipes are never silently lost.
     func sendMouseMove(dx: Int, dy: Int, buttons: UInt8 = 0) {
+        guard !OtaBusy.shared.isActive else { return }
         guard dx != 0 || dy != 0 else { return }
         guard connectionState == .connected,
               let peripheral = connectedPeripheral,
@@ -1642,6 +1692,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     /// unacknowledged writes; the remainder waits for
     /// peripheralIsReadyToSendWriteWithoutResponse.
     private func flushPendingMoves() {
+        guard !OtaBusy.shared.isActive else { return }
         guard pendingMoveDx != 0 || pendingMoveDy != 0,
               let peripheral = pendingMovePeripheral,
               let characteristic = pendingMoveCharacteristic else { return }
@@ -1692,6 +1743,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     /// - Data is chunked to 128 bytes with 10ms inter-chunk delay
     /// - All writes go through a single-threaded executor queue
     func sendRawData(_ data: Data) {
+        guard !OtaBusy.shared.isActive else { return }
         guard let connectedPeripheral = connectedPeripheral else {
             logger.log("No connected peripheral", category: "BLE", level: .error)
             return
@@ -1761,6 +1813,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         data: Data,
         writeType: CBCharacteristicWriteType
     ) {
+        guard !OtaBusy.shared.isActive else { return }
         // Check if characteristic supports the requested write type
         let supportsWriteType: Bool
         if writeType == .withResponse {
@@ -1790,7 +1843,15 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
         if BLEUuids.isNotify(characteristic.uuid) {
             logger.log("\(characteristic.uuid) notification: \(data.count) bytes", category: "BLE")
-            if var scanner = renameScanner {
+            if otaGate {
+                // OTA owns FFF1 while active: replies are parsed out and every
+                // non-OTA byte (e.g. a late HID ACK) passes through untouched.
+                let result = otaScanner.feed(data)
+                if !result.passthrough.isEmpty { rawDataSubject.send(result.passthrough) }
+                for frame in result.replies {
+                    handleOtaReplyFrame(frame)
+                }
+            } else if var scanner = renameScanner {
                 let result = scanner.feed(data)
                 renameScanner = scanner
                 if !result.passthrough.isEmpty { rawDataSubject.send(result.passthrough) }
@@ -1855,11 +1916,19 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         guard let error else { return }
         logger.log("Write failed for \(characteristic.uuid): \(error.localizedDescription)", category: "BLE", level: .error)
+        if otaGate, let pending = otaPendingReply {
+            otaPendingReply = nil
+            pending.timeout?.cancel()
+            pending.completion(.failure(otaMapLinkError(error)))
+        }
         guard awaitingPairing else { return }
         handlePairingFailure(issue: mapPairingError(error))
     }
 
     func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        if otaGate {
+            otaDrainDataFrames()
+        }
         hidWriteQueue.async { [weak self] in
             guard let self,
                   self.pendingMovePeripheral?.identifier == peripheral.identifier else { return }
@@ -1922,6 +1991,26 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             connectedPeripheral = nil
             fff2Characteristic = nil
             fff1Characteristic = nil
+        }
+
+        if otaGate || otaExpectReboot {
+            // OTA owns the link: fail any in-flight operation and let the OTA
+            // transport decide when to reconnect. Do not arm the normal
+            // auto-reconnect backoff (it would expire while the device boots).
+            failOtaPending(OtaFailure(
+                status: OtaFailure.localTransport,
+                message: "Bluetooth disconnected during the firmware update",
+                reason: .disconnected
+            ))
+            otaScanner.reset()
+            logger.log("Disconnected during OTA; waiting for OTA reconnect", category: "OTA", level: .warning)
+            DispatchQueue.main.async {
+                self.connectedDevices.remove(peripheral.identifier)
+                self.connectionState = .reconnecting
+                self.isReconnecting = true
+                self.isWaitingForPairing = false
+            }
+            return
         }
 
         if pendingRenameName != nil {
@@ -2172,5 +2261,391 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private func cancelConnectionTimeout() {
         connectionTimeoutWorkItem?.cancel()
         connectionTimeoutWorkItem = nil
+    }
+}
+
+
+// MARK: - OTA channel
+
+private final class OtaPendingReply {
+    let cmd: UInt8
+    let completion: (Result<OtaReply, OtaFailure>) -> Void
+    var timeout: DispatchWorkItem?
+
+    init(cmd: UInt8, completion: @escaping (Result<OtaReply, OtaFailure>) -> Void) {
+        self.cmd = cmd
+        self.completion = completion
+    }
+}
+
+private final class OtaPendingDataFrame {
+    let frame: Data
+    let completion: (OtaFailure?) -> Void
+    var timeout: DispatchWorkItem?
+
+    init(frame: Data, completion: @escaping (OtaFailure?) -> Void) {
+        self.frame = frame
+        self.completion = completion
+    }
+}
+
+extension BLEManager {
+
+    // MARK: Thread-safe entry points (dispatch onto bleQueue)
+
+    /// Open the OTA channel: pauses HID/BLE-Eth output, stems FFF1
+    /// notifications to the OTA reply scanner and checks the negotiated MTU.
+    func otaBegin(completion: @escaping (Result<Void, OtaFailure>) -> Void) {
+        bleQueue.async { [weak self] in
+            guard let self else {
+                completion(.failure(OtaFailure(status: OtaFailure.localTransport, message: "BLE manager released", reason: .disconnected)))
+                return
+            }
+            guard let peripheral = self.connectedPeripheral,
+                  let notify = self.fff1Characteristic,
+                  self.fff2Characteristic != nil,
+                  notify.isNotifying,
+                  !self.awaitingPairing else {
+                completion(.failure(OtaFailure(
+                    status: OtaFailure.localTransport,
+                    message: "BLE device is not connected",
+                    reason: .disconnected
+                )))
+                return
+            }
+            // Every OTA DATA frame is 138 B on the wire; withResponse START is 70 B.
+            let maxWithout = peripheral.maximumWriteValueLength(for: .withoutResponse)
+            let maxWith = peripheral.maximumWriteValueLength(for: .withResponse)
+            let need = OtaProtocol.maxDataFrameLength
+            guard maxWithout >= need, maxWith >= need else {
+                completion(.failure(OtaFailure(
+                    status: OtaFailure.localTransport,
+                    message: "BLE MTU too small: write limit withoutResponse=\(maxWithout), withResponse=\(maxWith), need \(need)",
+                    reason: .mtuTooSmall
+                )))
+                return
+            }
+            self.otaPeripheral = peripheral
+            self.otaGate = true
+            self.otaExpectReboot = false
+            self.otaScanner.reset()
+            self.otaPendingReply = nil
+            self.otaPendingData.removeAll()
+            self.discardPendingMoves()
+            OtaBusy.shared.setActive(true)
+            DispatchQueue.main.async { self.isOtaActive = true }
+            self.logger.log("OTA channel opened (max write withoutResponse=\(maxWithout), withResponse=\(maxWith))", category: "OTA")
+            completion(.success(()))
+        }
+    }
+
+    /// Close the OTA channel and release the HID/BLE-Eth gate. Idempotent;
+    /// safe from any thread. HID output resumes as soon as this returns.
+    func otaEnd() {
+        bleQueue.async { [weak self] in
+            guard let self else {
+                OtaBusy.shared.setActive(false)
+                return
+            }
+            guard self.otaGate || self.otaExpectReboot else {
+                OtaBusy.shared.setActive(false)
+                return
+            }
+            let cancelled = OtaFailure(status: OtaFailure.localCancelled, message: "OTA session ended")
+            self.failOtaPending(cancelled)
+            let hadPendingConnect = self.otaReconnectCompletion != nil && self.connectedPeripheral == nil
+            self.cancelOtaReconnect(failure: cancelled)
+            if hadPendingConnect, let peripheral = self.otaPeripheral {
+                // Abort a connect attempt that is still waiting for the device.
+                self.centralManager.cancelPeripheralConnection(peripheral)
+            }
+            let remainder = self.otaScanner.flush()
+            if !remainder.isEmpty { self.rawDataSubject.send(remainder) }
+            self.otaScanner.reset()
+            self.otaGate = false
+            self.otaExpectReboot = false
+            self.otaPeripheral = nil
+            self.discardPendingMoves()
+            OtaBusy.shared.setActive(false)
+            self.logger.log("OTA channel closed", category: "OTA")
+            DispatchQueue.main.async { self.isOtaActive = false }
+        }
+    }
+
+    /// True when the OTA link is usable. Safe from any thread other than bleQueue.
+    func otaIsLinkReady() -> Bool {
+        bleQueue.sync {
+            otaGate && isOtaLinkReadyLocked()
+        }
+    }
+
+    /// Reliable transaction: write `.withResponse` and wait for the matching
+    /// FFF1 notification reply.
+    func otaTransact(
+        frame: Data,
+        cmd: UInt8,
+        timeout: TimeInterval,
+        completion: @escaping (Result<OtaReply, OtaFailure>) -> Void
+    ) {
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.otaGate, let peripheral = self.connectedPeripheral, let write = self.fff2Characteristic else {
+                completion(.failure(OtaFailure(
+                    status: OtaFailure.localTransport,
+                    message: "BLE OTA link is not open",
+                    reason: .disconnected
+                )))
+                return
+            }
+            guard self.otaPendingReply == nil else {
+                completion(.failure(OtaFailure(
+                    status: OtaFailure.localTransport,
+                    message: "BLE OTA transaction already in flight"
+                )))
+                return
+            }
+            let maxWith = peripheral.maximumWriteValueLength(for: .withResponse)
+            guard frame.count <= maxWith else {
+                completion(.failure(OtaFailure(
+                    status: OtaFailure.localTransport,
+                    message: "Request frame (\(frame.count) B) exceeds BLE write limit (\(maxWith) B)",
+                    reason: .mtuTooSmall
+                )))
+                return
+            }
+            let pending = OtaPendingReply(cmd: cmd, completion: completion)
+            let timeoutItem = DispatchWorkItem { [weak self, weak pending] in
+                guard let self, let pending, self.otaPendingReply === pending else { return }
+                self.otaPendingReply = nil
+                pending.completion(.failure(OtaFailure(
+                    status: OtaFailure.localTimeout,
+                    message: "Timed out waiting for BLE notification reply (cmd=0x\(String(cmd, radix: 16)), \(Int(timeout * 1000)) ms)"
+                )))
+            }
+            pending.timeout = timeoutItem
+            self.otaPendingReply = pending
+            self.bleQueue.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
+            peripheral.writeValue(frame, for: write, type: .withResponse)
+        }
+    }
+
+    /// Pipelined DATA frame: `.withoutResponse`, paced by CoreBluetooth's
+    /// `canSendWriteWithoutResponse` / `peripheralIsReady` flow control.
+    func otaSendData(
+        frame: Data,
+        timeout: TimeInterval,
+        completion: @escaping (OtaFailure?) -> Void
+    ) {
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.otaGate, let peripheral = self.connectedPeripheral, self.fff2Characteristic != nil else {
+                completion(OtaFailure(
+                    status: OtaFailure.localTransport,
+                    message: "BLE OTA link is not open",
+                    reason: .disconnected
+                ))
+                return
+            }
+            let maxWithout = peripheral.maximumWriteValueLength(for: .withoutResponse)
+            guard frame.count <= maxWithout else {
+                completion(OtaFailure(
+                    status: OtaFailure.localTransport,
+                    message: "OTA DATA frame (\(frame.count) B) exceeds BLE write limit (\(maxWithout) B)",
+                    reason: .mtuTooSmall
+                ))
+                return
+            }
+            let pending = OtaPendingDataFrame(frame: frame, completion: completion)
+            let timeoutItem = DispatchWorkItem { [weak self, weak pending] in
+                guard let self, let pending,
+                      let index = self.otaPendingData.firstIndex(where: { $0 === pending }) else { return }
+                self.otaPendingData.remove(at: index)
+                pending.completion(OtaFailure(
+                    status: OtaFailure.localTimeout,
+                    message: "Timed out waiting for BLE write-without-response flow control"
+                ))
+            }
+            pending.timeout = timeoutItem
+            self.otaPendingData.append(pending)
+            self.bleQueue.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
+            self.otaDrainDataFrames()
+        }
+    }
+
+    /// Called once APPLY was accepted: the device resets about 0.5 s later.
+    func otaNoteApplyAccepted() {
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            self.otaExpectReboot = true
+            self.otaScanner.reset()
+            self.logger.log("OTA APPLY accepted; waiting for device reset", category: "OTA")
+        }
+    }
+
+    /// Re-establish the link after the device reset: connect, rediscover
+    /// services, resubscribe FFF1 and confirm via `finalizeConnection`.
+    func otaReconnect(timeout: TimeInterval, completion: @escaping (Result<Void, OtaFailure>) -> Void) {
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.otaGate, self.otaPeripheral != nil else {
+                completion(.failure(OtaFailure(
+                    status: OtaFailure.localTransport,
+                    message: "BLE OTA link is not open",
+                    reason: .disconnected
+                )))
+                return
+            }
+            if self.isOtaLinkReadyLocked() {
+                completion(.success(()))
+                return
+            }
+            if self.otaReconnectCompletion != nil {
+                self.cancelOtaReconnect(failure: OtaFailure(
+                    status: OtaFailure.localTransport,
+                    message: "Superseded by a new reconnect attempt",
+                    reason: .reconnectTimeout
+                ))
+            }
+            self.otaReconnectCompletion = completion
+            self.otaExpectReboot = true
+            let timeoutItem = DispatchWorkItem { [weak self] in
+                guard let self, self.otaReconnectCompletion != nil else { return }
+                self.otaReconnectRetry?.cancel()
+                self.otaReconnectRetry = nil
+                self.otaReconnectTimeout = nil
+                let waiter = self.otaReconnectCompletion
+                self.otaReconnectCompletion = nil
+                if self.connectedPeripheral == nil, let peripheral = self.otaPeripheral {
+                    self.centralManager.cancelPeripheralConnection(peripheral)
+                }
+                waiter?(.failure(OtaFailure(
+                    status: OtaFailure.localTransport,
+                    message: "Timed out waiting for the device to reconnect after restart",
+                    reason: .reconnectTimeout
+                )))
+            }
+            self.otaReconnectTimeout = timeoutItem
+            self.bleQueue.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
+            self.otaAttemptReconnect()
+        }
+    }
+
+    // MARK: bleQueue internals
+
+    private func isOtaLinkReadyLocked() -> Bool {
+        guard let peripheral = connectedPeripheral,
+              peripheral === otaPeripheral,
+              let notify = fff1Characteristic,
+              fff2Characteristic != nil,
+              notify.isNotifying,
+              !awaitingPairing else { return false }
+        return true
+    }
+
+    private func otaAttemptReconnect() {
+        guard otaReconnectCompletion != nil, let peripheral = otaPeripheral else { return }
+        if isOtaLinkReadyLocked() {
+            finishOtaReconnect(.success(()))
+            return
+        }
+        if connectedPeripheral === peripheral {
+            // Connection or GATT setup already in progress; didConnect /
+            // finalizeConnection / didFailToConnect continue the flow.
+            return
+        }
+        logger.log("OTA reconnect: connecting to \(peripheral.name ?? "KeyMod")", category: "OTA")
+        connectedPeripheral = peripheral
+        peripheral.delegate = self
+        pendingConnectionStartedAt = Date()
+        awaitingPairing = false
+        cancelPairingTimeout()
+        pairingNotifyRetries = 0
+        suppressAutoReconnect = false
+        awaitingResetDisconnect = false
+        cancelReconnect()
+        DispatchQueue.main.async {
+            self.connectionState = .connecting
+            self.isReconnecting = true
+            self.isWaitingForPairing = false
+        }
+        centralManager.connect(peripheral, options: nil)
+    }
+
+    private func finishOtaReconnect(_ result: Result<Void, OtaFailure>) {
+        otaReconnectTimeout?.cancel()
+        otaReconnectTimeout = nil
+        otaReconnectRetry?.cancel()
+        otaReconnectRetry = nil
+        guard let completion = otaReconnectCompletion else { return }
+        otaReconnectCompletion = nil
+        completion(result)
+    }
+
+    private func cancelOtaReconnect(failure: OtaFailure) {
+        finishOtaReconnect(.failure(failure))
+    }
+
+    private func failOtaPending(_ failure: OtaFailure) {
+        if let pending = otaPendingReply {
+            pending.timeout?.cancel()
+            otaPendingReply = nil
+            pending.completion(.failure(failure))
+        }
+        let frames = otaPendingData
+        otaPendingData.removeAll()
+        for pending in frames {
+            pending.timeout?.cancel()
+            pending.timeout = nil
+            pending.completion(failure)
+        }
+    }
+
+    private func handleOtaReplyFrame(_ frame: Ch9329Frame) {
+        guard let pending = otaPendingReply else {
+            // DATA replies on the pipelined path have no waiter and are dropped.
+            return
+        }
+        guard frame.baseCmd == OtaProtocol.baseCmd(pending.cmd) else { return }
+        otaPendingReply = nil
+        pending.timeout?.cancel()
+        self.logger.log(
+            "OTA reply cmd=0x\(String(pending.cmd, radix: 16)) status=0x\(String(format: "%02X", frame.payload.first ?? OtaProtocol.statusUnknown))",
+            category: "OTA",
+            level: .debug
+        )
+        pending.completion(.success(OtaReply(cmd: pending.cmd, payload: frame.payload)))
+    }
+
+    private func otaDrainDataFrames() {
+        guard otaGate, let peripheral = connectedPeripheral, let write = fff2Characteristic else { return }
+        while !otaPendingData.isEmpty, peripheral.canSendWriteWithoutResponse {
+            let pending = otaPendingData.removeFirst()
+            pending.timeout?.cancel()
+            pending.timeout = nil
+            peripheral.writeValue(pending.frame, for: write, type: .withoutResponse)
+            pending.completion(nil)
+        }
+    }
+
+    private func otaMapLinkError(_ error: Error) -> OtaFailure {
+        let ns = error as NSError
+        let insufficientEncryption = ns.domain == CBATTErrorDomain
+            && (ns.code == CBATTError.insufficientEncryption.rawValue
+                || ns.code == CBATTError.insufficientAuthentication.rawValue)
+        let pairingFailed = ns.domain == CBErrorDomain
+            && (ns.code == CBError.encryptionTimedOut.rawValue
+                || ns.code == CBError.peerRemovedPairingInformation.rawValue)
+        if insufficientEncryption || pairingFailed {
+            return OtaFailure(
+                status: OtaFailure.localTransport,
+                message: "Bluetooth link is not paired/encrypted (pairing code 666666 required): \(error.localizedDescription)",
+                reason: .notEncrypted
+            )
+        }
+        return OtaFailure(
+            status: OtaFailure.localTransport,
+            message: "BLE write failed: \(error.localizedDescription)",
+            reason: .writeFailed
+        )
     }
 }

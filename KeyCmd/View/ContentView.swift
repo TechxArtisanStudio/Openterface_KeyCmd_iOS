@@ -1100,7 +1100,7 @@ struct ContentView: View {
                 BLESecuritySheet(bleManager: bleManager)
             }
             .sheet(isPresented: $showSettings) {
-                SettingsView()
+                SettingsView(bleManager: bleManager)
             }
             .alert("Bluetooth Not Connected",
                    isPresented: $bleManager.showNoConnectionWarning) {

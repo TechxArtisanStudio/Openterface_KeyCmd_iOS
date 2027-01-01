@@ -16,6 +16,7 @@ import UIKit
 #endif
 
 struct GeneralSettingsView: View {
+    @ObservedObject var bleManager: BLEManager
     @ObservedObject private var touchpadSettings = TouchpadSettings.shared
     @StateObject private var hapticManager = HapticFeedbackManager.shared
     @AppStorage("clipboardMonitoringEnabled") private var clipboardMonitoringEnabled = true
@@ -203,6 +204,15 @@ struct GeneralSettingsView: View {
                 .foregroundColor(.secondary)
         }
 
+        Section(header: Text("Firmware Update")) {
+            NavigationLink(destination: FirmwareUpdateView(bleManager: bleManager)) {
+                Label("Firmware Update", systemImage: "arrow.down.circle")
+            }
+            Text("Update KeyMod firmware over Bluetooth using a signed .ota package. Keep the device connected and nearby during the update.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+
         Section(header: Text("Haptic Feedback")) {
             #if os(iOS)
             // Device diagnostics
@@ -385,7 +395,7 @@ struct GeneralSettingsView: View {
 struct GeneralSettingsView_Previews: PreviewProvider {
     static var previews: some View {
         Form {
-            GeneralSettingsView()
+            GeneralSettingsView(bleManager: BLEManager())
         }
     }
 }
