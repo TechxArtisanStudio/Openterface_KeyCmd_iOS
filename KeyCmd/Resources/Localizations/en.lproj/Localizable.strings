@@ -766,3 +766,4 @@
 "The downloaded package size does not match the release asset. Check your connection and try again." = "The downloaded package size does not match the release asset. Check your connection and try again.";
 "The downloaded package failed its integrity check. Check your connection and try again." = "The downloaded package failed its integrity check. Check your connection and try again.";
 "Could not download the firmware package. Check your internet connection and try again." = "Could not download the firmware package. Check your internet connection and try again.";
+"This release has no .ota package for this device." = "This release has no .ota package for this device.";

@@ -160,6 +160,9 @@ enum OtaText {
     /// Localization key explaining why a release entry cannot be installed,
     /// or nil when it is available.
     static func releaseStatusKey(_ entry: ReleaseEntry) -> String? {
+        if !entry.hasPackage {
+            return "This release has no .ota package for this device."
+        }
         switch entry.status {
         case .available:
             return nil

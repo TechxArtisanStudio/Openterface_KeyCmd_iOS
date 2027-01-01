@@ -766,3 +766,4 @@
 "The downloaded package size does not match the release asset. Check your connection and try again." = "下载的升级包大小与发布资产不一致，请检查网络连接后重试。";
 "The downloaded package failed its integrity check. Check your connection and try again." = "下载的升级包完整性校验失败，请检查网络连接后重试。";
 "Could not download the firmware package. Check your internet connection and try again." = "无法下载固件升级包，请检查网络连接后重试。";
+"This release has no .ota package for this device." = "该版本没有适用于此设备的 .ota 升级包。";

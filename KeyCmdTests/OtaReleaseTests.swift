@@ -276,16 +276,16 @@ final class OtaReleaseTests: XCTestCase {
         let info = makeInfo(hwId: 3, installed: 10215, floor: 10215)
 
         let kvmgo = ReleaseSelector.catalog(releases: releases, channel: .stable, product: .kvmgo, info: makeInfo(hwId: 1, installed: 10215, floor: 10215))
-        XCTAssertEqual(kvmgo.entries.first?.asset.name, "openterface-km-firmware-kvmgo-v10300.ota")
+        XCTAssertEqual(kvmgo.entries.first?.asset?.name, "openterface-km-firmware-kvmgo-v10300.ota")
 
         let miniKvm = ReleaseSelector.catalog(releases: releases, channel: .stable, product: .miniKvm, info: makeInfo(hwId: 2, installed: 10215, floor: 10215))
-        XCTAssertEqual(miniKvm.entries.first?.asset.name, "openterface-km-firmware-mini-kvm-v10300.ota")
+        XCTAssertEqual(miniKvm.entries.first?.asset?.name, "openterface-km-firmware-mini-kvm-v10300.ota")
 
         let plus = ReleaseSelector.catalog(releases: releases, channel: .stable, product: .keymodPlus, info: info)
-        XCTAssertEqual(plus.entries.first?.asset.name, "openterface-km-firmware-keymod-plus-v10300.ota")
+        XCTAssertEqual(plus.entries.first?.asset?.name, "openterface-km-firmware-keymod-plus-v10300.ota")
 
         let mini = ReleaseSelector.catalog(releases: releases, channel: .stable, product: .keymodMini, info: info)
-        XCTAssertEqual(mini.entries.first?.asset.name, "openterface-km-firmware-keymod-mini-v10300.ota")
+        XCTAssertEqual(mini.entries.first?.asset?.name, "openterface-km-firmware-keymod-mini-v10300.ota")
     }
 
     func testAssetPickingIgnoresNonOTAImages() throws {
@@ -301,12 +301,14 @@ final class OtaReleaseTests: XCTestCase {
         let info = makeInfo(hwId: 3, installed: 10215, floor: 10215)
         let catalog = ReleaseSelector.catalog(releases: releases, channel: .stable, product: .keymodPlus, info: info)
         XCTAssertEqual(catalog.entries.count, 1)
-        XCTAssertEqual(catalog.entries[0].asset.name, "openterface-km-firmware-keymod-plus-v10300.ota")
-        XCTAssertTrue(catalog.entries[0].asset.name.hasSuffix(".ota"))
+        XCTAssertEqual(catalog.entries[0].asset?.name, "openterface-km-firmware-keymod-plus-v10300.ota")
+        XCTAssertTrue(catalog.entries[0].asset?.name.hasSuffix(".ota") == true)
     }
 
-    func testReleaseWithoutOTAProducesEmptyCatalog() throws {
+    func testReleaseWithoutOTAShowsGreyedEntriesInsteadOfDroppingThem() throws {
         // Mirrors today's online releases: only .bin/.hex images, no .ota asset.
+        // Bench device: installed=10215, floor=10215. The v0.0.x releases must
+        // stay visible in the list but be greyed out (no package, not upgradable).
         let releases = try decode([
             releaseJSON(tag: "v0.0.6", assets: [
                 assetJSON("openterface-km-firmware-keymod-plus.bin"),
@@ -319,10 +321,31 @@ final class OtaReleaseTests: XCTestCase {
         ])
         let info = makeInfo(hwId: 3, installed: 10215, floor: 10215)
         let catalog = ReleaseSelector.catalog(releases: releases, channel: .beta, product: .keymodPlus, info: info)
-        XCTAssertTrue(catalog.isEmpty)
+        XCTAssertFalse(catalog.isEmpty, "parseable v0.0.x releases stay in the list, the invalid tag is ignored")
+        XCTAssertEqual(catalog.entries.map(\.tag), ["v0.0.6", "v0.0.5"])
+        XCTAssertEqual(catalog.entries.map(\.otaVersion), [6, 5])
+        XCTAssertTrue(catalog.entries.allSatisfy { !$0.hasPackage && $0.asset == nil })
+        XCTAssertTrue(catalog.entries.allSatisfy { !$0.isUpgradable })
+        XCTAssertTrue(catalog.entries.allSatisfy { $0.status == .upToDate(installed: 10215) })
+        XCTAssertTrue(catalog.entries.allSatisfy { OtaText.releaseStatusKey($0) == "This release has no .ota package for this device." })
+        XCTAssertFalse(catalog.hasInstallable, "no installable firmware yet -> empty-state hint stays visible")
+        XCTAssertEqual(catalog.releasesWithoutPackage, 2)
         XCTAssertNil(catalog.latestAvailable)
         XCTAssertNil(catalog.installedEntry)
-        XCTAssertEqual(catalog.releasesWithoutPackage, 2, "parseable v0.0.x releases are counted, the invalid tag is ignored")
+    }
+
+    func testCatalogEmptyWhenNoReleaseSurvivesFilters() throws {
+        let releases = try decode([
+            releaseJSON(tag: "nightly", assets: [assetJSON("openterface-km-firmware-keymod-plus.ota")]),
+            releaseJSON(tag: "v1.3.0", draft: true, assets: [assetJSON("openterface-km-firmware-keymod-plus-v10300.ota")]),
+            releaseJSON(tag: "v1.3.1", prerelease: true, assets: [assetJSON("openterface-km-firmware-keymod-plus-v10301.ota")])
+        ])
+        let info = makeInfo(hwId: 3, installed: 10215, floor: 10215)
+        let catalog = ReleaseSelector.catalog(releases: releases, channel: .stable, product: .keymodPlus, info: info)
+        XCTAssertTrue(catalog.isEmpty)
+        XCTAssertFalse(catalog.hasInstallable)
+        XCTAssertEqual(catalog.releasesWithoutPackage, 0)
+        XCTAssertNil(catalog.latestAvailable)
     }
 
     func testReleaseWithOnlyAnotherProductIsIgnoredForThisDevice() throws {
@@ -333,9 +356,12 @@ final class OtaReleaseTests: XCTestCase {
         ])
         let info = makeInfo(hwId: 3, installed: 10215, floor: 10215)
         let plus = ReleaseSelector.catalog(releases: releases, channel: .stable, product: .keymodPlus, info: info)
-        XCTAssertTrue(plus.isEmpty)
+        XCTAssertEqual(plus.entries.count, 1, "v1.3.0 is listed for the picked product but greyed out: no .ota for KeyMod Plus")
+        XCTAssertNil(plus.entries.first?.asset)
+        XCTAssertFalse(plus.hasInstallable)
+        XCTAssertNil(plus.latestAvailable)
         let mini = ReleaseSelector.catalog(releases: releases, channel: .stable, product: .keymodMini, info: info)
-        XCTAssertEqual(mini.entries.map(\.asset.name), ["openterface-km-firmware-keymod-mini-v10300.ota"])
+        XCTAssertEqual(mini.entries.compactMap(\.asset).map(\.name), ["openterface-km-firmware-keymod-mini-v10300.ota"])
     }
 
     func testAssetNameMismatchWithTagVersionDoesNotMatch() throws {
@@ -677,6 +703,13 @@ final class OtaReleaseTests: XCTestCase {
         let below = ReleaseEntry(release: release, otaVersion: 10214, product: .keymodPlus, asset: asset, status: .belowFloor(floor: 10215))
         XCTAssertEqual(OtaText.releaseStatusKey(below), "Below the device's rollback floor. The device would reject this package.")
 
+        // No .ota asset for the product: greyed out even if the version itself
+        // would be eligible.
+        let missing = ReleaseEntry(release: release, otaVersion: 10216, product: .keymodPlus, asset: nil, status: .available)
+        XCTAssertFalse(missing.hasPackage)
+        XCTAssertFalse(missing.isUpgradable)
+        XCTAssertEqual(OtaText.releaseStatusKey(missing), "This release has no .ota package for this device.")
+
         XCTAssertEqual(ReleaseSelector.eligibility(ota: 10216, info: info), .available)
     }
 
@@ -701,17 +734,24 @@ final class OtaReleaseTests: XCTestCase {
         let info = makeInfo(hwId: 3, installed: 10215, floor: 10215)
 
         let stable = ReleaseSelector.catalog(releases: releases, channel: .stable, product: .keymodPlus, info: info)
-        XCTAssertEqual(stable.entries.map(\.tag), ["v1.3.0"])
+        XCTAssertEqual(stable.entries.map(\.tag), ["v1.3.0", "v1.2.14"], "v1.2.14 has only a .bin asset and stays listed greyed out")
+        XCTAssertEqual(stable.entries.map(\.hasPackage), [true, false])
+        XCTAssertEqual(stable.entries.map(\.isUpgradable), [true, false])
         XCTAssertEqual(stable.latestAvailable?.otaVersion, 10300)
         XCTAssertEqual(stable.releasesWithoutPackage, 1)
+        XCTAssertTrue(stable.hasInstallable)
 
         let beta = ReleaseSelector.catalog(releases: releases, channel: .beta, product: .keymodPlus, info: info)
-        XCTAssertEqual(beta.entries.map(\.tag), ["v1.4.0", "v1.3.0"])
-        XCTAssertEqual(beta.entries.map(\.isBeta), [true, false])
+        XCTAssertEqual(beta.entries.map(\.tag), ["v1.4.0", "v1.3.0", "v1.2.14"])
+        XCTAssertEqual(beta.entries.map(\.isBeta), [true, false, false])
+        XCTAssertEqual(beta.entries.map(\.hasPackage), [true, true, false])
         XCTAssertEqual(beta.latestAvailable?.otaVersion, 10400)
 
         let betaMini = ReleaseSelector.catalog(releases: releases, channel: .beta, product: .keymodMini, info: info)
-        XCTAssertEqual(betaMini.entries.map(\.asset.name), ["openterface-km-firmware-keymod-mini-v10400.ota"])
+        XCTAssertEqual(betaMini.entries.map(\.tag), ["v1.4.0", "v1.3.0", "v1.2.14"])
+        XCTAssertEqual(betaMini.entries.compactMap(\.asset).map(\.name), ["openterface-km-firmware-keymod-mini-v10400.ota"])
+        XCTAssertEqual(betaMini.releasesWithoutPackage, 2)
+        XCTAssertEqual(betaMini.latestAvailable?.otaVersion, 10400)
     }
 }
 

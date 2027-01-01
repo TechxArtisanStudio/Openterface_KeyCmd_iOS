@@ -255,7 +255,7 @@ final class FirmwareUpdateModel: ObservableObject {
     }
 
     private func startDownload(entry: ReleaseEntry, bleManager: BLEManager) {
-        guard !isBusy, let info else { return }
+        guard !isBusy, let info, let asset = entry.asset else { return }
         guard entry.status == .available else { return }
         guard entry.product.hwId == info.hwId else {
             state = .failed(
@@ -267,10 +267,10 @@ final class FirmwareUpdateModel: ObservableObject {
         }
         failedDownloadEntry = nil
         downloadReceivedBytes = 0
-        downloadTotalBytes = entry.asset.size
+        downloadTotalBytes = asset.size
         state = .downloading(ota: entry.otaVersion, product: entry.product)
 
-        let assetDownloader = FirmwareAssetDownloader(asset: entry.asset)
+        let assetDownloader = FirmwareAssetDownloader(asset: asset)
         downloader = assetDownloader
         assetDownloader.start(
             progress: { [weak self] received, total in
@@ -296,7 +296,11 @@ final class FirmwareUpdateModel: ObservableObject {
         downloader = nil
         switch result {
         case .success(let data):
-            applyPackage(name: entry.asset.name, data: data, expectedVersion: entry.otaVersion)
+            guard let asset = entry.asset else {
+                state = packageData != nil ? .packageSelected : .ready
+                return
+            }
+            applyPackage(name: asset.name, data: data, expectedVersion: entry.otaVersion)
             if preflightOK, info != nil, !isBusy {
                 startUpdate(bleManager: bleManager)
             }
@@ -728,6 +732,9 @@ struct FirmwareUpdateView: View {
                     }
                 }
             } else {
+                if !model.catalog.hasInstallable {
+                    emptyReleasesView
+                }
                 ForEach(model.catalog.entries) { entry in
                     releaseRow(entry)
                 }
@@ -749,7 +756,7 @@ struct FirmwareUpdateView: View {
         } header: {
             Text("Available Versions")
         } footer: {
-            if model.catalog.releasesWithoutPackage > 0 && !model.catalog.isEmpty {
+            if model.catalog.releasesWithoutPackage > 0 && model.catalog.hasInstallable {
                 Text(String(
                     format: languageManager.localizedString("%d release(s) have no .ota package for this device."),
                     model.catalog.releasesWithoutPackage
@@ -801,11 +808,12 @@ struct FirmwareUpdateView: View {
                             Text(entry.release.tagName)
                                 .font(.body.monospacedDigit())
                                 .fontWeight(.semibold)
+                                .foregroundColor(entry.isUpgradable ? .primary : .secondary)
                             if entry.isBeta {
-                                badge("BETA", color: .orange)
+                                badge("BETA", color: entry.isUpgradable ? .orange : .secondary)
                             }
                             if entry.isInstalled {
-                                badge("Current", color: .green)
+                                badge("Current", color: entry.isUpgradable ? .green : .secondary)
                             }
                             if entry.otaVersion == model.catalog.latestAvailable?.otaVersion {
                                 badge("Latest", color: .blue)
@@ -825,7 +833,7 @@ struct FirmwareUpdateView: View {
                         if let reasonKey = OtaText.releaseStatusKey(entry) {
                             Text(LocalizedStringKey(reasonKey))
                                 .font(.caption)
-                                .foregroundColor(entry.isUpgradable ? .secondary : .orange)
+                                .foregroundColor(entry.isUpgradable || !entry.hasPackage ? .secondary : .orange)
                         }
                     }
                     Spacer(minLength: 0)

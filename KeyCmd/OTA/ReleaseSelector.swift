@@ -16,11 +16,14 @@ enum ReleaseStatus: Equatable {
 
 /// A release combined with the matching `.ota` asset for one product and its
 /// upgrade eligibility on the connected device.
+///
+/// Releases without a matching `.ota` asset are still listed (greyed out) so
+/// users can see the release history; `asset` is nil for those.
 struct ReleaseEntry: Equatable, Identifiable {
     let release: FirmwareRelease
     let otaVersion: UInt32
     let product: FirmwareProduct
-    let asset: FirmwareAsset
+    let asset: FirmwareAsset?
     let status: ReleaseStatus
 
     var id: String { "\(otaVersion)-\(release.tagName)" }
@@ -29,7 +32,12 @@ struct ReleaseEntry: Equatable, Identifiable {
 
     var isBeta: Bool { release.prerelease }
 
-    var isUpgradable: Bool { status == .available }
+    /// True when the release ships an `.ota` package for the selected product.
+    var hasPackage: Bool { asset != nil }
+
+    /// Only entries with a package that is newer than installed and at or
+    /// above the rollback floor can be installed.
+    var isUpgradable: Bool { asset != nil && status == .available }
 
     /// True when this release is the firmware currently installed on the device.
     var isInstalled: Bool {
@@ -45,17 +53,27 @@ struct ReleaseEntry: Equatable, Identifiable {
 struct ReleaseCatalog: Equatable {
     let channel: FirmwareChannel
     let product: FirmwareProduct
-    /// Releases that ship a matching `.ota` asset, newest first.
+    /// Releases that passed the draft/channel/tag filter, newest first.
+    /// Entries without an `.ota` asset for the product (current v0.0.x online
+    /// releases predate the OTA pipeline) are included and shown greyed out.
     let entries: [ReleaseEntry]
-    /// Releases that passed the channel/tag filter but have no `.ota` asset for
-    /// the product (current online releases predate the OTA pipeline).
-    let releasesWithoutPackage: Int
 
     var isEmpty: Bool { entries.isEmpty }
 
+    /// Number of listed releases that have no `.ota` asset for the product.
+    var releasesWithoutPackage: Int {
+        entries.filter { !$0.hasPackage }.count
+    }
+
+    /// True when at least one listed release ships an `.ota` package for the
+    /// product. False means the list has no installable firmware at all.
+    var hasInstallable: Bool {
+        entries.contains { $0.hasPackage }
+    }
+
     /// First upgradable entry in the current channel ("latest available").
     var latestAvailable: ReleaseEntry? {
-        entries.first { $0.status == .available }
+        entries.first { $0.isUpgradable }
     }
 
     /// Entry matching the firmware currently installed on the device.
@@ -151,21 +169,16 @@ enum ReleaseSelector {
         info: OtaInfo?
     ) -> ReleaseCatalog {
         var entries: [ReleaseEntry] = []
-        var withoutPackage = 0
         for release in releases {
             if release.draft { continue }
             if channel == .stable && release.prerelease { continue }
             guard let ota = parseTag(release.tagName) else { continue }
-            guard let asset = asset(for: product, ota: ota, in: release.assets) else {
-                withoutPackage += 1
-                continue
-            }
             entries.append(
                 ReleaseEntry(
                     release: release,
                     otaVersion: ota,
                     product: product,
-                    asset: asset,
+                    asset: asset(for: product, ota: ota, in: release.assets),
                     status: eligibility(ota: ota, info: info)
                 )
             )
@@ -184,8 +197,7 @@ enum ReleaseSelector {
         return ReleaseCatalog(
             channel: channel,
             product: product,
-            entries: entries,
-            releasesWithoutPackage: withoutPackage
+            entries: entries
         )
     }
 }
