@@ -164,13 +164,20 @@ struct OtaHeader {
 
     /// Full pre-flight check of a package against a live device INFO reply.
     /// Returns STATUS_OK or the first failing status code.
-    func validateAgainst(_ info: OtaInfo?, packageLength: Int) -> UInt8 {
+    ///
+    /// When `expectedVersion` is provided (a package downloaded from a GitHub
+    /// release whose tag maps to that OTA version), the header's `fw_version`
+    /// must match it exactly; otherwise the asset does not belong to the tag.
+    func validateAgainst(_ info: OtaInfo?, packageLength: Int, expectedVersion: UInt32? = nil) -> UInt8 {
         let local = validateLocal()
         if local != OtaProtocol.statusOK {
             return local
         }
         if packageLength != expectedPackageSize {
             return OtaProtocol.statusErrSize
+        }
+        if let expectedVersion, fwVersion != expectedVersion {
+            return OtaProtocol.statusErrExpectedVersion
         }
         if let info {
             if info.proto != OtaProtocol.protoVersion {
@@ -210,6 +217,8 @@ struct OtaHeader {
             return "Invalid header fields (fw_version is 0 or protocol version unsupported)"
         case OtaProtocol.statusErrHW:
             return "Hardware mismatch: package hw_id=\(hwId), device hw_id differs"
+        case OtaProtocol.statusErrExpectedVersion:
+            return "Package version mismatch: header fw_version=\(fwVersion) does not match the version of the selected release tag"
         case OtaProtocol.statusErrRollback:
             return "Version too low: package fw_version=\(fwVersion) is below the device rollback floor"
         default:

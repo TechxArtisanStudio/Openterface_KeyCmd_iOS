@@ -61,6 +61,9 @@ enum OtaProtocol {
     static let statusErrDenied: UInt8 = 0xE7
     static let statusErrCmd: UInt8 = 0xE3
     static let statusErrParamGeneric: UInt8 = 0xE5
+    /// Local-only pre-flight code (never sent on the wire): the package header
+    /// `fw_version` does not match the OTA version derived from the release tag.
+    static let statusErrExpectedVersion: UInt8 = 0xFD
     static let statusUnknown: UInt8 = 0xFF
 
     // MARK: - META states
@@ -176,6 +179,7 @@ enum OtaProtocol {
         case statusErrDenied: return "DENIED"
         case statusErrCmd: return "ERR_CMD"
         case statusErrParamGeneric: return "ERR_PARAM(0xE5)"
+        case statusErrExpectedVersion: return "ERR_VERSION_MISMATCH"
         default: return String(format: "0x%02X", status & 0xFF)
         }
     }

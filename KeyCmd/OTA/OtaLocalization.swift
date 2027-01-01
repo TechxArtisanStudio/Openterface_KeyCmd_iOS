@@ -57,6 +57,8 @@ enum OtaText {
             return "The device refused the update request: this link is not allowed to update. Pair with the device PIN (not a guest share code), make sure the link is encrypted, and that the device is not in network-bridge mode."
         case OtaProtocol.statusErrCmd:
             return "This device firmware does not support the OTA command."
+        case OtaProtocol.statusErrExpectedVersion:
+            return "This update package does not match the selected release version. Download the firmware again."
         default:
             return "The device reported an unknown error."
         }
@@ -118,8 +120,55 @@ enum OtaText {
             return "Hardware mismatch: this update package is not built for this device."
         case OtaProtocol.statusErrRollback:
             return "Version too low: this package is older than the device's minimum allowed version (anti-rollback protection)."
+        case OtaProtocol.statusErrExpectedVersion:
+            return "This update package does not match the selected release version. Download the firmware again."
         default:
             return statusKey(Int(code))
+        }
+    }
+
+    // MARK: - GitHub Releases source
+
+    static func releaseErrorKey(_ error: ReleasesError) -> String {
+        switch error {
+        case .rateLimited:
+            return "GitHub API rate limit reached. Please try again later."
+        case .http:
+            return "Could not load firmware releases from GitHub."
+        case .network:
+            return "Could not reach GitHub. Check your internet connection and try again."
+        case .decoding:
+            return "Could not read the firmware release list from GitHub."
+        }
+    }
+
+    static func downloadErrorKey(_ error: FirmwareDownloadError) -> String {
+        switch error {
+        case .cancelled:
+            return "Download cancelled."
+        case .http:
+            return "Could not download the firmware package from GitHub."
+        case .sizeMismatch:
+            return "The downloaded package size does not match the release asset. Check your connection and try again."
+        case .digestMismatch:
+            return "The downloaded package failed its integrity check. Check your connection and try again."
+        case .network:
+            return "Could not download the firmware package. Check your internet connection and try again."
+        }
+    }
+
+    /// Localization key explaining why a release entry cannot be installed,
+    /// or nil when it is available.
+    static func releaseStatusKey(_ entry: ReleaseEntry) -> String? {
+        switch entry.status {
+        case .available:
+            return nil
+        case .upToDate(let installed):
+            return installed == entry.otaVersion
+                ? "This version is already installed."
+                : "Not newer than the installed version."
+        case .belowFloor:
+            return "Below the device's rollback floor. The device would reject this package."
         }
     }
 }
